@@ -138,7 +138,9 @@ export function defaultSimulation(input: {
   const next = now.getFullYear() * 12 + now.getMonth() + 1;
   const start = toYm(Math.floor(next / 12), next % 12);
 
-  const lm = lastMonthWithBalance(input.months || []);
+  // `now` transmis : sans lui le solde de départ dépendait de la vraie date du jour
+  // (le test, figé en novembre 2026, cassait dès le 1er décembre).
+  const lm = lastMonthWithBalance(input.months || [], now);
   const startBalance = lm ? Math.round(monthBankBalance(lm, input.postes, input.revenusMonths, input.liveRate)) : 0;
 
   const done = lastCompleted(monthFigures(input.months || [], input.postes, input.revenusMonths, input.liveRate, now), 3).filter(f => f.revenueEur > 0);

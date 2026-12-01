@@ -4,7 +4,8 @@ import { useApp } from '@/context/AppProvider';
 import PageHeader from '@/components/layout/PageHeader';
 import { KpiCard } from '@/components/ui/Card';
 import RankedBars from '@/components/ui/RankedBars';
-import { f$, f0, toAed, rowEur, sumEur, shortMonth, startedMonths, monthRevenuConfirmedEur, monthRevenuConfirmedAed } from '@/lib/utils';
+import { f$, f0, toAed, rowEur, sumEur, shortMonth, startedMonths, dashboardMonths, monthRevenuConfirmedEur, monthRevenuConfirmedAed } from '@/lib/utils';
+import { monthLabel } from '@/lib/labels';
 import BalanceCard from '@/components/BalanceCard';
 import HealthCard from '@/components/HealthCard';
 import {
@@ -24,16 +25,21 @@ export default function DashboardPage() {
   const ct = chartTheme(theme);
   // Mois pas encore commencés (simulations créées à l'avance) exclus de TOUT le Dashboard :
   // totaux, moyennes (« Répartition moyenne » divisait par le nb total de mois), graphes.
-  const ms = startedMonths(state.months);
+  // Le mois en cours aussi, tant que son solde de fin n'est pas saisi (cf. dashboardMonths) :
+  // partiel, il tirait les courbes vers zéro et diluait les moyennes dès le 1er.
+  const ms = dashboardMonths(state.months);
+  const pending = startedMonths(state.months).filter(m => !ms.includes(m));
+  const pendingNames = pending.map(m => monthLabel(m)).join(', ');
+  const pendingNote = pendingNames ? `${pendingNames} apparaîtra une fois son solde de fin saisi` : '';
 
   if (ms.length === 0 && isMobile === true) {
-    return <MEmpty icon={<PieIcon size={26} />} title="Pas encore de statistiques" text="Elles apparaissent dès qu’un mois a commencé dans le tracker." />;
+    return <MEmpty icon={<PieIcon size={26} />} title="Pas encore de statistiques" text={pendingNote ? `${pendingNote} dans le tracker, ou à la fin du mois.` : 'Elles apparaissent dès qu’un mois a commencé dans le tracker.'} />;
   }
   if (ms.length === 0) {
     return (
       <div>
         <PageHeader breadcrumb={[{ label: activeSpace.name }, { label: 'Dashboard', current: true }]} title="Dashboard" subtitle="Vue d'ensemble" />
-        <div className="bg-bg-3 border border-border rounded-md p-6 text-center text-t-3 text-sm">Aucune donnée</div>
+        <div className="bg-bg-3 border border-border rounded-md p-6 text-center text-t-3 text-sm">{pendingNote ? `${pendingNote} dans le tracker, ou à la fin du mois.` : 'Aucune donnée'}</div>
       </div>
     );
   }
@@ -137,6 +143,7 @@ export default function DashboardPage() {
             <span className="text-[16px] text-t-3 font-medium">{dashCur === 'EUR' ? '€' : cur}</span>
           </span>
           <span className="text-[13px] text-t-3 mt-1.5 mono-value m-sub">{dcFmt(avg, avgRate).replace(' AED', ` ${cur}`)} par mois en moyenne</span>
+          {pendingNames && <span className="text-[13px] text-t-3 mt-1 text-center">{pendingNames} : en attente du solde de fin</span>}
           <MSeg surface="page" className="mt-3.5" value={dashCur} options={[['EUR', 'EUR'], ['AED', cur]] as const} onChange={setDashCur} />
         </div>
 
@@ -190,7 +197,7 @@ export default function DashboardPage() {
 
   return (
     <div>
-      <PageHeader breadcrumb={[{ label: activeSpace.name }, { label: 'Dashboard', current: true }]} title="Dashboard" subtitle="Vue d'ensemble">
+      <PageHeader breadcrumb={[{ label: activeSpace.name }, { label: 'Dashboard', current: true }]} title="Dashboard" subtitle={pendingNote ? `Vue d'ensemble · ${pendingNote}` : "Vue d'ensemble"}>
         <div className="flex bg-bg-2 rounded-lg p-0.5 border border-border gap-0.5">
           {(['EUR', 'AED'] as const).map(c => (
             <button key={c} onClick={() => setDashCur(c)} className={`px-3.5 py-1 font-mono text-[11px] font-semibold rounded-md transition-all cursor-pointer ${dashCur === c ? 'bg-bg-4 text-t-1 shadow-sm' : 'text-t-3'}`}>

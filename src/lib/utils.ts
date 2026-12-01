@@ -51,10 +51,10 @@ export function shortMonth(id: string): string {
  * Dernier mois réellement renseigné (avec un solde de départ). Les pages patrimoine
  * prenaient le DERNIER mois de la liste, souvent un mois futur encore vide → solde 0.
  */
-export function lastMonthWithBalance(months: Month[]): Month | undefined {
+export function lastMonthWithBalance(months: Month[], now: Date = new Date()): Month | undefined {
   // Mois pas encore commencés exclus : un mois de simulation avec un solde de départ
   // saisi devenait sinon le « solde actuel » (patrimoine, solde réel).
-  const started = startedMonths(months || []);
+  const started = startedMonths(months || [], now);
   for (let i = started.length - 1; i >= 0; i--) {
     if ((started[i].soldeStart || 0) > 0) return started[i];
   }
@@ -460,6 +460,23 @@ export function startedMonths(months: Month[], now: Date = new Date()): Month[] 
     const idx = monthIndexOf(m.id);
     if (idx < 0 || m._year == null) return true;
     return m._year * 12 + idx <= nowKey;
+  });
+}
+
+/**
+ * Mois pris en compte par le Dashboard : les mois commencés, MOINS le mois calendaire en
+ * cours tant que son solde de fin (`soldeEnd`, « Solde fin » du tracker) n'est pas saisi.
+ * Un mois entamé est partiel : il tirait les courbes vers zéro et diluait les moyennes
+ * dès le 1er. La saisie du solde de fin vaut clôture — le mois entre alors dans les stats.
+ * Un mois TERMINÉ reste affiché même sans solde de fin (ses données sont complètes), sinon
+ * un espace où l'on ne saisit jamais ce solde n'aurait plus aucune statistique.
+ */
+export function dashboardMonths(months: Month[], now: Date = new Date()): Month[] {
+  const nowKey = now.getFullYear() * 12 + now.getMonth();
+  return startedMonths(months, now).filter(m => {
+    const idx = monthIndexOf(m.id);
+    if (idx < 0 || m._year == null) return true;
+    return m._year * 12 + idx < nowKey || m.soldeEnd > 0;
   });
 }
 

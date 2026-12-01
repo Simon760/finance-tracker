@@ -244,6 +244,19 @@ mot doit correspondre (texte sans accents/casse, ou montant). Les totaux portent
 les résultats, la liste est tronquée à 150. Un résultat ouvre son mois : `setCurMonth` pour
 le tracker, `setRevFocus({ year, month })` (contexte) pour Revenus — `useRevenus` le consomme.
 
+## Dashboard — le mois en cours n'y entre qu'une fois clôturé
+`dashboardMonths()` (`lib/utils.ts`, testée) = `startedMonths()` MOINS le mois calendaire
+en cours tant que son solde de fin (`Month.soldeEnd`, « Solde fin » du tracker) n'est pas
+saisi. Demandé par l'utilisateur (déc. 2026, « afin d'avoir un visu clean ») : le mois
+entamé tirait les deux courbes mensuelles vers zéro et diluait les moyennes dès le 1er.
+- S'applique à TOUTE la page Dashboard (`ms` : total, moyennes, courbes mensuelles,
+  répartitions), desktop + mobile. Pas à `BalanceCard` (courbe jour par jour, s'arrête
+  à aujourd'hui) ni à `HealthCard` (déjà sur les mois terminés), ni aux autres pages.
+- Un mois TERMINÉ reste affiché même sans solde de fin — sinon un espace où ce solde
+  n'est jamais saisi n'aurait plus de statistiques.
+- Le mois écarté est signalé d'une ligne discrète (sous-titre desktop, sous le total sur
+  mobile), pas d'un bandeau.
+
 ## Dashboard — solde jour par jour et santé financière
 - **`dailyBalance()`** (`lib/balanceHistory.ts`, carte `<BalanceCard>`) : chaque mois repart
   de son `soldeStart` (à défaut, la fin calculée du mois précédent) puis chaque mouvement est

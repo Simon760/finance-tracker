@@ -54,7 +54,7 @@ export function SoldeSheet({ open, onClose, month: m, onRegul }: { open: boolean
           )}
         </MCard>
         <MCard surface="sheet">
-          <MRow title="Solde de fin constaté" sub="Note libre, n’entre dans aucun calcul" right={num(`${f0(m.soldeEnd || 0)} ${cur}`)} chevron onClick={() => setEdit('soldeEnd')} />
+          <MRow title="Solde de fin constaté" sub="Fait entrer le mois dans les Stats" right={num(`${f0(m.soldeEnd || 0)} ${cur}`)} chevron onClick={() => setEdit('soldeEnd')} />
         </MCard>
       </BottomSheet>
       <AmountSheet open={edit === 'soldeStart'} onClose={() => setEdit(null)} title="Solde de départ" subtitle={monthLabel(m)} initial={m.soldeStart || 0} currencies={[cur]} onSave={v => updateMonth(m.id, 'soldeStart', v)} />

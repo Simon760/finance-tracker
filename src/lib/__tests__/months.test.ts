@@ -1,6 +1,6 @@
 import { describe, it, expect, vi, afterEach } from 'vitest';
 import {
-  detectYears, startedMonths, inferNextMonthYear, lastMonthWithBalance, bankRealDelta,
+  detectYears, startedMonths, dashboardMonths, inferNextMonthYear, lastMonthWithBalance, bankRealDelta,
   pocketCashEur, shortMonth, sameWeekdayDatesInMonth, todayISO, localISODate,
 } from '../utils';
 import { Trip } from '../types';
@@ -67,6 +67,39 @@ describe('startedMonths — les mois de simulation futurs sont hors stats', () =
   it('liste vide ou absente', () => {
     expect(startedMonths([], new Date())).toEqual([]);
     expect(startedMonths(undefined as never, new Date())).toEqual([]);
+  });
+});
+
+describe('dashboardMonths — le mois en cours n’entre dans le Dashboard qu’une fois clôturé', () => {
+  const dec = new Date(2026, 11, 1);
+  const list = (soldeEnd = 0) => [
+    mkMonth('OCTOBRE 26', { soldeEnd: 101721 }), mkMonth('NOVEMBRE 26'),
+    mkMonth('DÉCEMBRE', { soldeEnd }), mkMonth('JANVIER 27'),
+  ];
+
+  it('sans solde de fin, le mois calendaire en cours est écarté', () => {
+    expect(dashboardMonths(list(), dec).map(m => m.id)).toEqual(['OCTOBRE 26', 'NOVEMBRE 26']);
+  });
+
+  it('dès que son solde de fin est saisi, il apparaît', () => {
+    expect(dashboardMonths(list(94700), dec).map(m => m.id)).toEqual(['OCTOBRE 26', 'NOVEMBRE 26', 'DÉCEMBRE']);
+  });
+
+  it('un mois terminé reste affiché même sans solde de fin', () => {
+    // NOVEMBRE 26 n'a pas de solde de fin : visible en décembre, écarté tant qu'il est en cours
+    expect(dashboardMonths(list(), dec).map(m => m.id)).toContain('NOVEMBRE 26');
+    expect(dashboardMonths(list(), new Date(2026, 10, 15)).map(m => m.id)).toEqual(['OCTOBRE 26']);
+    // le mois suivant commencé, DÉCEMBRE redevient visible et JANVIER 27 prend sa place
+    expect(dashboardMonths(list(), new Date(2027, 0, 2)).map(m => m.id)).toEqual(['OCTOBRE 26', 'NOVEMBRE 26', 'DÉCEMBRE']);
+  });
+
+  it('un mois futur reste écarté, même avec un solde de fin (simulation)', () => {
+    const ms = [mkMonth('NOVEMBRE 26'), mkMonth('JANVIER 27', { soldeEnd: 5000 })];
+    expect(dashboardMonths(ms, dec).map(m => m.id)).toEqual(['NOVEMBRE 26']);
+  });
+
+  it('un nom de mois non reconnu est conservé', () => {
+    expect(dashboardMonths([mkMonth('NOVEMBRE 26'), mkMonth('VACANCES')], dec).map(m => m.id)).toContain('VACANCES');
   });
 });
 
