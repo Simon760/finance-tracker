@@ -257,6 +257,18 @@ entamé tirait les deux courbes mensuelles vers zéro et diluait les moyennes d�
 - Le mois écarté est signalé d'une ligne discrète (sous-titre desktop, sous le total sur
   mobile), pas d'un bandeau.
 
+## Dashboard — récap par mois (tableau classable)
+`lib/monthRecap.ts` (testée) : `buildMonthRecap()` = une ligne par mois de `ms` ayant du
+réel — dépenses, revenus, delta (revenus − dépenses), taux d'épargne (delta ÷ revenus,
+absent sans revenu) — dans la devise affichée. **La courbe « Dépenses & Revenus » est
+dérivée de ces lignes** (`evoData`) : tableau et courbe ne peuvent pas diverger.
+`sortRecap()` / `nextRecapSort()` : clic sur un indicateur = du plus grand au plus petit,
+2e clic = sens inverse ; défaut = chronologique, plus récent en haut ; une valeur absente
+reste en bas dans les deux sens. Desktop : tableau à en-têtes cliquables + lignes Total
+et Moyenne. Mobile : pastilles d'indicateur au-dessus d'une liste (6 mois, « Tout voir »),
+montants arrondis et unité sur le seul delta (sinon tronqué à 320 px). Le tri n'est pas
+mémorisé (état local de la page).
+
 ## Dashboard — solde jour par jour et santé financière
 - **`dailyBalance()`** (`lib/balanceHistory.ts`, carte `<BalanceCard>`) : chaque mois repart
   de son `soldeStart` (à défaut, la fin calculée du mois précédent) puis chaque mouvement est

@@ -4,7 +4,7 @@ import { useApp } from '@/context/AppProvider';
 import PageHeader from '@/components/layout/PageHeader';
 import { KpiCard } from '@/components/ui/Card';
 import RankedBars from '@/components/ui/RankedBars';
-import { f$, f0, toAed, rowEur, sumEur, shortMonth, startedMonths, dashboardMonths, monthRevenuConfirmedEur, monthRevenuConfirmedAed } from '@/lib/utils';
+import { f$, f0, toAed, rowEur, sumEur, shortMonth, startedMonths, dashboardMonths } from '@/lib/utils';
 import { monthLabel } from '@/lib/labels';
 import BalanceCard from '@/components/BalanceCard';
 import HealthCard from '@/components/HealthCard';
@@ -12,16 +12,19 @@ import {
   LineChart, Line, XAxis, YAxis, CartesianGrid, Tooltip, Legend, ResponsiveContainer,
 } from 'recharts';
 import { chartTheme, chartTooltipStyle } from '@/lib/chartTheme';
-import { useState } from 'react';
-import { PieChart as PieIcon } from 'lucide-react';
+import { Fragment, useState } from 'react';
+import { ArrowDown, ArrowUp, ArrowUpDown, PieChart as PieIcon } from 'lucide-react';
 import { useIsMobile } from '@/lib/useIsMobile';
-import { MCard, MEmpty, MLabel, MSeg } from '@/components/mobile/ui';
+import { MCard, MDivider, MEmpty, MLabel, MPill, MRow, MSeg } from '@/components/mobile/ui';
+import { buildMonthRecap, sortRecap, nextRecapSort, recapTotals, RECAP_COLS, RECAP_DEFAULT_SORT, RecapSort } from '@/lib/monthRecap';
 
 
 export default function DashboardPage() {
   const { state, dashCur, setDashCur, activeSpace, theme } = useApp();
   const isMobile = useIsMobile();
   const [allBars, setAllBars] = useState(false);
+  const [recapSort, setRecapSort] = useState<RecapSort>(RECAP_DEFAULT_SORT);
+  const [allRecap, setAllRecap] = useState(false);
   const ct = chartTheme(theme);
   // Mois pas encore commencés (simulations créées à l'avance) exclus de TOUT le Dashboard :
   // totaux, moyennes (« Répartition moyenne » divisait par le nb total de mois), graphes.
@@ -44,10 +47,6 @@ export default function DashboardPage() {
     );
   }
 
-  // Même valeur « Revenus » que le tracker (m.earn pour un mois legacy, sinon entrées confirmées)
-  const monthEarnEur = (m: typeof ms[0]) => monthRevenuConfirmedEur(m, state.revenus?.months);
-  const monthEarnAed = (m: typeof ms[0]) => monthRevenuConfirmedAed(m, state.revenus?.months, state.rate);
-
   const totalSpent = ms.reduce((s, m) => s + sumEur(m, state.postes, m.extraActual), 0);
   // Moyenne sur les mois qui ont du réel (ignore les mois de prévision vides)
   const activeMonthsCount = ms.filter(m => sumEur(m, state.postes, m.extraActual) > 0).length || ms.length;
@@ -57,15 +56,20 @@ export default function DashboardPage() {
   const barFmt = (v: number) => dashCur === 'EUR' ? `${f$(v)} €` : `${f0(v)} AED`;
   const avgRate = ms.reduce((s, m) => s + m.rate, 0) / ms.length;
 
-  // Evolution data — n'inclut QUE les mois qui ont du réel (dépenses ou revenus).
-  // Les mois créés pour prévision (budget seul, sans actuals) ne polluent plus le graphe.
-  const evoData = ms
-    .map(m => ({
-      name: shortMonth(m.id),
-      Dépenses: dashCur === 'EUR' ? sumEur(m, state.postes, m.extraActual) : toAed(sumEur(m, state.postes, m.extraActual), m.rate),
-      Revenus: dashCur === 'EUR' ? monthEarnEur(m) : monthEarnAed(m),
-    }))
-    .filter(d => d.Dépenses > 0 || d.Revenus > 0);
+  // Récap mois par mois (lib/monthRecap.ts) : dépenses réelles et revenus du tracker
+  // (m.earn pour un mois legacy, sinon entrées confirmées), delta, taux d'épargne.
+  // N'inclut QUE les mois qui ont du réel — les mois de prévision (budget seul) ne
+  // polluent ni le tableau ni la courbe, qui en est dérivée (mêmes valeurs, par construction).
+  const recap = buildMonthRecap(ms, state.postes, state.revenus?.months, dashCur, state.rate);
+  const recapSorted = sortRecap(recap, recapSort);
+  const recapTot = recapTotals(recap);
+  const evoData = recap.map(r => ({ name: shortMonth(r.id), Dépenses: r.depenses, Revenus: r.revenus }));
+  const signed = (v: number, fmt: (n: number) => string) => `${v >= 0 ? '+' : '−'}${fmt(Math.abs(v))}`;
+  const pctFmt = (r: number | null) => {
+    if (r == null) return '—';
+    const p = Math.round(r * 100);
+    return p === 0 ? '0 %' : `${p < 0 ? '−' : ''}${Math.abs(p)} %`;
+  };
 
   // Solde data — if soldeEnd is 0, carry forward previous month's soldeEnd
   const soldeMonths = ms.filter(m => m.soldeStart > 0 || m.soldeEnd > 0);
@@ -132,6 +136,9 @@ export default function DashboardPage() {
         ))}
       </div>
     );
+    // Récap : montants arrondis, et l'unité seulement sur le delta — sinon la ligne
+    // « Dép. · Rev. » est tronquée à 320 px (surtout en devise locale)
+    const mFmt = (v: number) => `${f0(v)} ${dashCur === 'EUR' ? '€' : cur}`;
     const bars = (data: { name: string; value: number }[]) => (allBars ? data : data.slice(0, 8));
     const more = (n: number) => (n > 8 ? <button type="button" onClick={() => setAllBars(v => !v)} className="text-[13px] text-t-1 font-medium h-10 -my-1.5 px-2 -mr-2">{allBars ? 'Réduire' : 'Tout voir'}</button> : undefined);
     return (
@@ -165,6 +172,44 @@ export default function DashboardPage() {
           </div>
           {legend([['Dépenses', '#ef4444'], ['Revenus', '#10b981']])}
         </MCard>
+
+        {/* Récap mois par mois : une pastille par indicateur, 2e appui = sens inverse */}
+        {recap.length > 0 && (
+          <>
+            <MLabel right={recap.length > 6 ? <button type="button" onClick={() => setAllRecap(v => !v)} className="text-[13px] text-t-1 font-medium h-10 -my-1.5 px-2 -mr-2">{allRecap ? 'Réduire' : 'Tout voir'}</button> : undefined}>Récap par mois</MLabel>
+            <div className="flex gap-2 overflow-x-auto m-noscroll pb-2.5">
+              {RECAP_COLS.map(c => {
+                const on = recapSort.key === c.key;
+                return (
+                  <MPill key={c.key} active={on} onClick={() => setRecapSort(s => nextRecapSort(s, c.key))}>
+                    {c.short}
+                    {on && (recapSort.dir === 'desc' ? <ArrowDown size={14} aria-label="décroissant" /> : <ArrowUp size={14} aria-label="croissant" />)}
+                  </MPill>
+                );
+              })}
+            </div>
+            <MCard className="mb-4">
+              {(allRecap ? recapSorted : recapSorted.slice(0, 6)).map((r, i) => (
+                <Fragment key={r.id}>
+                  {i > 0 && <MDivider />}
+                  <MRow
+                    title={r.label}
+                    sub={<>Dép. <span className="mono-value">{f0(r.depenses)}</span> · Rev. <span className="mono-value">{f0(r.revenus)}</span></>}
+                    right={<span className={`mono-value ${r.delta >= 0 ? 'text-accent' : 'text-danger'}`}>{signed(r.delta, mFmt)}</span>}
+                    rightSub={r.rate == null ? undefined : `${pctFmt(r.rate)} d’épargne`}
+                  />
+                </Fragment>
+              ))}
+              <MDivider />
+              <MRow
+                title={`Total · ${recapTot.count} mois`}
+                sub={<>Dép. <span className="mono-value">{f0(recapTot.depenses)}</span> · Rev. <span className="mono-value">{f0(recapTot.revenus)}</span></>}
+                right={<span className={`mono-value ${recapTot.delta >= 0 ? 'text-accent' : 'text-danger'}`}>{signed(recapTot.delta, mFmt)}</span>}
+                rightSub={recapTot.rate == null ? undefined : `${pctFmt(recapTot.rate)} d’épargne`}
+              />
+            </MCard>
+          </>
+        )}
 
         {soldeData.length > 0 && (
           <>
@@ -232,6 +277,67 @@ export default function DashboardPage() {
           </LineChart>
         </ResponsiveContainer>
       </div>
+
+      {/* Récap mois par mois — clic sur un en-tête = classement, 2e clic = sens inverse */}
+      {recap.length > 0 && (
+        <div className="bg-bg-3 border border-border rounded-md overflow-hidden mb-3.5">
+          <div className="flex items-baseline justify-between gap-3 px-4 pt-4 pb-3">
+            <span className="text-[13px] font-semibold text-t-2">Récap par mois</span>
+            <span className="text-[10px] text-t-4">{recap.length} mois · cliquer sur une colonne pour classer</span>
+          </div>
+          <div className="overflow-x-auto">
+            <table className="w-full border-collapse min-w-[640px]">
+              <thead>
+                <tr className="bg-bg-2">
+                  {RECAP_COLS.map(c => {
+                    const on = recapSort.key === c.key;
+                    const Icon = !on ? ArrowUpDown : recapSort.dir === 'desc' ? ArrowDown : ArrowUp;
+                    return (
+                      <th key={c.key} aria-sort={on ? (recapSort.dir === 'asc' ? 'ascending' : 'descending') : 'none'} className={`px-4 py-0 font-normal ${c.key === 'month' ? 'text-left' : 'text-right'}`}>
+                        <button
+                          type="button"
+                          onClick={() => setRecapSort(s => nextRecapSort(s, c.key))}
+                          className={`inline-flex items-center gap-1.5 py-2 text-[10px] uppercase tracking-[0.12em] font-semibold cursor-pointer transition-colors hover:text-t-1 ${on ? 'text-t-1' : 'text-t-3'}`}
+                        >
+                          {c.label}
+                          <Icon size={11} className={on ? '' : 'opacity-50'} />
+                        </button>
+                      </th>
+                    );
+                  })}
+                </tr>
+              </thead>
+              <tbody>
+                {recapSorted.map(r => (
+                  <tr key={r.id} className="border-t border-border tr-hover transition-colors">
+                    <td className="px-4 py-2.5 text-[13px] font-semibold tracking-tight">{r.label}</td>
+                    <td className="px-4 py-2.5 text-right font-mono text-xs mono-value">{barFmt(r.depenses)}</td>
+                    <td className="px-4 py-2.5 text-right font-mono text-xs mono-value">{barFmt(r.revenus)}</td>
+                    <td className={`px-4 py-2.5 text-right font-mono text-xs mono-value ${r.delta >= 0 ? 'text-accent' : 'text-danger'}`}>{signed(r.delta, barFmt)}</td>
+                    <td className="px-4 py-2.5 text-right font-mono text-xs font-semibold text-t-2">{pctFmt(r.rate)}</td>
+                  </tr>
+                ))}
+              </tbody>
+              <tfoot>
+                <tr className="border-t border-border-2 bg-bg-2">
+                  <td className="px-4 py-2.5 text-[13px] font-semibold tracking-tight">Total</td>
+                  <td className="px-4 py-2.5 text-right font-mono text-xs mono-value">{barFmt(recapTot.depenses)}</td>
+                  <td className="px-4 py-2.5 text-right font-mono text-xs mono-value">{barFmt(recapTot.revenus)}</td>
+                  <td className={`px-4 py-2.5 text-right font-mono text-xs mono-value ${recapTot.delta >= 0 ? 'text-accent' : 'text-danger'}`}>{signed(recapTot.delta, barFmt)}</td>
+                  <td className="px-4 py-2.5 text-right font-mono text-xs font-semibold text-t-2">{pctFmt(recapTot.rate)}</td>
+                </tr>
+                <tr className="border-t border-border bg-bg-2">
+                  <td className="px-4 py-2.5 text-[13px] font-semibold tracking-tight text-t-2">Moyenne par mois</td>
+                  <td className="px-4 py-2.5 text-right font-mono text-xs mono-value text-t-2">{barFmt(recapTot.depenses / recapTot.count)}</td>
+                  <td className="px-4 py-2.5 text-right font-mono text-xs mono-value text-t-2">{barFmt(recapTot.revenus / recapTot.count)}</td>
+                  <td className={`px-4 py-2.5 text-right font-mono text-xs mono-value ${recapTot.delta >= 0 ? 'text-accent' : 'text-danger'}`}>{signed(recapTot.delta / recapTot.count, barFmt)}</td>
+                  <td className="px-4 py-2.5" />
+                </tr>
+              </tfoot>
+            </table>
+          </div>
+        </div>
+      )}
 
       {/* Solde Chart */}
       {soldeData.length > 0 && (
