@@ -5,12 +5,13 @@ import { useApp } from '@/context/AppProvider';
 import PageHeader from '@/components/layout/PageHeader';
 import Modal from '@/components/ui/Modal';
 import { f$, f0, todayISO } from '@/lib/utils';
-import { MOIS_LIST, monthBaseName, monthYearSuffix } from '@/lib/constants';
+import { MOIS_LIST } from '@/lib/constants';
+import { monthIdForDate } from '@/lib/months';
 import { Trip, Transaction } from '@/lib/types';
 import { Plus, Plane, ArrowRight, Calendar, Trash2, ChevronLeft, ChevronRight, ChevronDown, Pencil, SlidersHorizontal, ArrowDownLeft, Check, RotateCcw } from 'lucide-react';
 import { useIsMobile } from '@/lib/useIsMobile';
 import { useDialog } from '@/components/ui/Dialog';
-import { shortDay } from '@/lib/labels';
+import { shortDay, monthLabel } from '@/lib/labels';
 import BottomSheet from '@/components/mobile/BottomSheet';
 import { MAction, MBadge, MBar, MButton, MCard, MDivider, MEmpty, MField, MIcon, MLabel, MNum, MPill, MRow } from '@/components/mobile/ui';
 
@@ -155,6 +156,17 @@ export default function TripsPage() {
     setAdjustOpen(false);
   };
 
+  // Postes ponctuels (« postes du mois ») du mois choisi dans le formulaire de dépense.
+  const eMonthExtras = useMemo(() => {
+    const mo = state.months.find(x => x.id === eForm.monthId);
+    return Array.from(new Set((mo?.extraActual || []).map(r => r.name))).filter(n => n.trim().toUpperCase() !== 'VOYAGES');
+  }, [state.months, eForm.monthId]);
+  // Cible réellement utilisée : un poste du mois qui n'existe pas dans le mois choisi
+  // (on a changé de mois après l'avoir sélectionné) retombe sur le premier poste — celui
+  // que la liste affiche alors. Avant, la dépense partait vers un poste introuvable et
+  // n'était pas enregistrée, sans aucun message.
+  const eTarget = eForm.target.startsWith('x:') && !eMonthExtras.includes(eForm.target.slice(2)) ? 'p:0' : eForm.target;
+
   // Suggestions de libellés pour la CATÉGORIE cible sélectionnée : quel nom de tx
   // ressort le + souvent (comme sur l'ajout de dépense régulière). Agrège sur tous les
   // mois, exclut les swaps (transferts) et les placeholders.
@@ -175,15 +187,15 @@ export default function TripsPage() {
         }
       });
     };
-    if (eForm.target.startsWith('x:')) {
-      const name = eForm.target.slice(2);
+    if (eTarget.startsWith('x:')) {
+      const name = eTarget.slice(2);
       state.months.forEach(mo => (mo.extraActual || []).forEach(r => { if (r.name === name) collect(r.txns); }));
     } else {
-      const idx = parseInt(eForm.target.slice(2));
+      const idx = parseInt(eTarget.slice(2));
       if (idx >= 0) state.months.forEach(mo => collect(mo.actual?.[idx]?.txns));
     }
     return Array.from(map.values()).sort((a, b) => b.count - a.count || (b.lastDate || '').localeCompare(a.lastDate || ''));
-  }, [eForm.target, state.months]);
+  }, [eTarget, state.months]);
 
   const filteredSuggestions = useMemo(() => {
     const q = (eForm.label || '').trim().toLowerCase();
@@ -282,27 +294,12 @@ export default function TripsPage() {
     setSelDay(null);
   };
 
-  // Mois du tracker correspondant à une date (ex: 2026-08-03 → 'AOÛT'), s'il existe.
+  // Mois du tracker correspondant à une date, s'il existe — par PÉRIODE (mois + année),
+  // cf. monthIdForDate : deux mois peuvent porter le même nom (DECEMBRE 2025 / DÉCEMBRE 2026).
   // Sert à recaler le champ « Mois (tracker) » quand la date change.
-  //
-  // Un même nom de mois peut exister deux fois (ex: OCTOBRE 2025 et OCTOBRE 2026,
-  // ce dernier suffixé — cf. inferNextMonthYear) : on désambiguïse par l'année de la
-  // date. Le candidat SANS suffixe (l'original) sert de défaut pour l'année qu'aucun
-  // suffixe explicite ne revendique, ce qui marche aussi bien pour une date visant le
-  // mois d'origine que pour une date visant le mois recréé.
-  const trackerMonthForDate = (d: string): string | null => {
-    if (!d) return null;
-    const idx = Number(d.slice(5, 7)) - 1;
-    if (isNaN(idx) || idx < 0 || idx > 11) return null;
-    const norm = (s: string) => s.trim().toUpperCase().normalize('NFD').replace(new RegExp('[\\u0300-\\u036f]', 'g'), '');
-    const target = norm(MOIS_LIST[idx]);
-    const candidates = state.months.filter(m => norm(monthBaseName(m.id)) === target);
-    if (candidates.length <= 1) return candidates[0]?.id ?? null;
-    const year = Number(d.slice(0, 4));
-    const exact = candidates.find(m => monthYearSuffix(m.id) === year);
-    const unsuffixed = candidates.find(m => monthYearSuffix(m.id) === null);
-    return (exact || unsuffixed || candidates[candidates.length - 1]).id;
-  };
+  const trackerMonthForDate = (d: string): string | null => monthIdForDate(state.months, d);
+  // « DÉCEMBRE 2026 » : le mois qui manque dans le tracker pour cette date.
+  const missingMonth = (d: string) => `${MOIS_LIST[Number(d.slice(5, 7)) - 1] || ''} ${d.slice(0, 4)}`.trim();
 
   const handleCreate = () => {
     if (!nForm.name.trim() || nForm.aedOut <= 0 || nForm.localIn <= 0 || !nForm.monthId) return;
@@ -323,10 +320,10 @@ export default function TripsPage() {
 
   const handleAddExpense = () => {
     if (!selectedTrip || eForm.eur <= 0 || !eForm.monthId) return;
-    const isExtra = eForm.target.startsWith('x:');
+    const isExtra = eTarget.startsWith('x:');
     const common = {
-      posteIdx: isExtra ? -1 : parseInt(eForm.target.slice(2)),
-      extraName: isExtra ? eForm.target.slice(2) : undefined,
+      posteIdx: isExtra ? -1 : parseInt(eTarget.slice(2)),
+      extraName: isExtra ? eTarget.slice(2) : undefined,
       monthId: eForm.monthId,
       label: eForm.label,
       eur: eForm.eur,
@@ -339,7 +336,7 @@ export default function TripsPage() {
     }
     setExpenseOpen(false);
     setEditing(null);
-    setEForm({ target: eForm.target, label: '', eur: 0, date: todayStr(), monthId: eForm.monthId });
+    setEForm({ target: eTarget, label: '', eur: 0, date: todayStr(), monthId: eForm.monthId });
   };
 
   // Ouvre le modal pré-rempli pour modifier une dépense existante
@@ -423,7 +420,7 @@ export default function TripsPage() {
   // ─── UI mobile : mêmes données et mêmes actions ; le détail d'un voyage s'ouvre en volet ───
   if (isMobile === true) {
     const cap = (m: string) => m.charAt(0) + m.slice(1).toLowerCase();
-    const monthOpts = state.months.map(mo => <option key={mo.id} value={mo.id}>{mo.id}</option>);
+    const monthOpts = state.months.map(mo => <option key={mo.id} value={mo.id}>{monthLabel(mo)}</option>);
     const tripRow = (trip: Trip, k: number) => {
       const { budget, remaining } = tripSummary(trip);
       return (
@@ -455,8 +452,6 @@ export default function TripsPage() {
       setExpenseOpen(false);
       setEditing(null);
     };
-    const eMonth = state.months.find(x => x.id === eForm.monthId);
-    const extraNames = Array.from(new Set((eMonth?.extraActual || []).map(r => r.name))).filter(n => n.trim().toUpperCase() !== 'VOYAGES');
     const adjReal = parseFloat(adjustInput.replace(',', '.'));
     const curT = selectedTrip?.currency || 'EUR';
     const rateHint = (aed: number, loc: number, c: string) => (aed > 0 && loc > 0 ? `1 ${c} = ${(aed / loc).toFixed(4)} AED` : 'Le taux du voyage est déduit de ces deux montants');
@@ -621,9 +616,9 @@ export default function TripsPage() {
           </div>
           <MCard surface="sheet">
             <MField label="Poste">
-              <select className="m-input text-right" dir="rtl" value={eForm.target} onChange={e => setEForm({ ...eForm, target: e.target.value })}>
+              <select className="m-input text-right" dir="rtl" value={eTarget} onChange={e => setEForm({ ...eForm, target: e.target.value })}>
                 {state.postes.map((p, i) => <option key={`p${i}`} value={`p:${i}`}>{p.name}</option>)}
-                {extraNames.length > 0 && <optgroup label="Postes du mois">{extraNames.map(n => <option key={`x${n}`} value={`x:${n}`}>{n}</option>)}</optgroup>}
+                {eMonthExtras.length > 0 && <optgroup label="Postes du mois">{eMonthExtras.map(n => <option key={`x${n}`} value={`x:${n}`}>{n}</option>)}</optgroup>}
               </select>
             </MField>
             <MDivider />
@@ -638,7 +633,7 @@ export default function TripsPage() {
             </MField>
           </MCard>
           {eForm.date && !trackerMonthForDate(eForm.date) && (
-            <p className="text-[12px] text-warning px-4 pt-2 leading-relaxed">Aucun mois « {MOIS_LIST[Number(eForm.date.slice(5, 7)) - 1]} » dans le tracker : crée-le pour ranger la dépense au bon mois.</p>
+            <p className="text-[12px] text-warning px-4 pt-2 leading-relaxed">Aucun mois « {missingMonth(eForm.date)} » dans le tracker : crée-le pour ranger la dépense au bon mois.</p>
           )}
           {filteredSuggestions.length > 0 && (
             <div className="flex gap-2 overflow-x-auto m-noscroll -mx-4 px-4 pt-3">
@@ -995,7 +990,7 @@ export default function TripsPage() {
           <FormField label="Mois de la swap-tx (tracker)">
             <select className="fi" value={nForm.monthId} onChange={e => setNForm({ ...nForm, monthId: e.target.value })}>
               <option value="">— choisir —</option>
-              {state.months.map(mo => <option key={mo.id} value={mo.id}>{mo.id}</option>)}
+              {state.months.map(mo => <option key={mo.id} value={mo.id}>{monthLabel(mo)}</option>)}
             </select>
           </FormField>
           <div className="flex gap-2.5 mt-5">
@@ -1014,19 +1009,13 @@ export default function TripsPage() {
             </div>
           )}
           <FormField label="Poste cible (dans tracker)">
-            <select className="fi" value={eForm.target} onChange={e => setEForm({ ...eForm, target: e.target.value })}>
+            <select className="fi" value={eTarget} onChange={e => setEForm({ ...eForm, target: e.target.value })}>
               {state.postes.map((p, i) => <option key={`p${i}`} value={`p:${i}`}>{p.name}</option>)}
-              {(() => {
-                const mo = state.months.find(x => x.id === eForm.monthId);
-                const extraNames = Array.from(new Set((mo?.extraActual || []).map(r => r.name)))
-                  .filter(n => n.trim().toUpperCase() !== 'VOYAGES');
-                if (extraNames.length === 0) return null;
-                return (
-                  <optgroup label="Postes du mois">
-                    {extraNames.map(n => <option key={`x${n}`} value={`x:${n}`}>{n}</option>)}
-                  </optgroup>
-                );
-              })()}
+              {eMonthExtras.length > 0 && (
+                <optgroup label="Postes du mois">
+                  {eMonthExtras.map(n => <option key={`x${n}`} value={`x:${n}`}>{n}</option>)}
+                </optgroup>
+              )}
             </select>
           </FormField>
           <FormField label="Libellé">
@@ -1078,10 +1067,10 @@ export default function TripsPage() {
           <FormField label="Mois (tracker)">
             <select className="fi" value={eForm.monthId} onChange={e => setEForm({ ...eForm, monthId: e.target.value })}>
               <option value="">— choisir —</option>
-              {state.months.map(mo => <option key={mo.id} value={mo.id}>{mo.id}</option>)}
+              {state.months.map(mo => <option key={mo.id} value={mo.id}>{monthLabel(mo)}</option>)}
             </select>
             {eForm.date && !trackerMonthForDate(eForm.date) && (
-              <div className="text-[10px] text-warning mt-1">Aucun mois « {MOIS_LIST[Number(eForm.date.slice(5, 7)) - 1]} » dans le tracker — crée-le pour l&apos;imputer au bon mois.</div>
+              <div className="text-[10px] text-warning mt-1">Aucun mois « {missingMonth(eForm.date)} » dans le tracker — crée-le pour l&apos;imputer au bon mois.</div>
             )}
           </FormField>
           {eForm.eur > 0 && selectedTrip && (
@@ -1132,7 +1121,7 @@ export default function TripsPage() {
             <FormField label="Mois (tracker)">
               <select className="fi" value={rForm.monthId} onChange={e => setRForm({ ...rForm, monthId: e.target.value })}>
                 <option value="">— choisir —</option>
-                {state.months.map(mo => <option key={mo.id} value={mo.id}>{mo.id}</option>)}
+                {state.months.map(mo => <option key={mo.id} value={mo.id}>{monthLabel(mo)}</option>)}
               </select>
             </FormField>
           </div>

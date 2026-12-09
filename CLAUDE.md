@@ -42,7 +42,15 @@ réel « OCTOBRE 26 »). Le suffixe à 4 chiffres reste toléré en lecture.
 grouper) passe par `monthBaseName(id)` / `monthYearSuffix(id)` / `monthIndexOf(id)`
 (`lib/constants.ts`) — PAS de comparaison exacte contre `MOIS_LIST` ni
 `LEGACY_EARN_MONTHS.includes(m.id)` en dur : ça casse dès qu'un suffixe apparaît
-(cf. `bankHistory.ts`, `trips/page.tsx:trackerMonthForDate`, `shortMonth()`).
+(cf. `bankHistory.ts`, `shortMonth()`).
+
+**Date → mois du tracker** : `monthIdForDate(months, iso)` (`lib/months.ts`, testée) —
+par PÉRIODE (mois + `_year`), jamais par nom. « DECEMBRE » (2025) et « DÉCEMBRE » (2026)
+existent en prod, aucun des deux suffixé : la pocket Voyages rangeait une dépense de
+décembre 2026 dans celui de 2025, dont les postes du mois ne sont pas les bons (le poste
+OMRA n'apparaissait pas). Renvoie null si le mois de CETTE année n'existe pas — jamais
+le même mois d'une autre année. Les listes « Mois (tracker) » de Voyages affichent
+`monthLabel(m)` (« Décembre 2026 »), pas l'id.
 
 **Renommer un mois** : `renameMonth(oldId, newName)` (`AppProvider`) — rekey aussi
 `trip.swap.monthId` (la SEULE référence persistée à un id de mois hors `Month`

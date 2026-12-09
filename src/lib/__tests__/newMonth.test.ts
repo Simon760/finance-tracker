@@ -1,5 +1,6 @@
 import { describe, it, expect } from 'vitest';
-import { newMonthId, buildNewMonth } from '../months';
+import { newMonthId, buildNewMonth, monthIdForDate } from '../months';
+import { detectYears } from '../utils';
 import { POSTES, mkMonth } from './helpers';
 
 const ids = (...names: string[]) => names.map(n => mkMonth(n));
@@ -86,5 +87,43 @@ describe('buildNewMonth', () => {
     const m = buildNewMonth(h, POSTES, { ...opts, fill: 'copy' });
     m.hiddenPostes!.push('X');
     expect(h[2].hiddenPostes).toEqual(['LOYER']);
+  });
+});
+
+describe('monthIdForDate — mois du tracker d’une date', () => {
+  // Mêmes ids que le cas réel : le décembre de 2025 sans accent, celui de 2026 avec,
+  // AUCUN des deux suffixé ; octobre et novembre 2026 suffixés.
+  const months = ['OCTOBRE', 'NOVEMBRE', 'DECEMBRE', 'JANVIER', 'FEVRIER', 'MARS', 'AVRIL', 'MAI', 'JUIN',
+    'JUILLET', 'AOÛT', 'SEPTEMBRE', 'OCTOBRE 26', 'NOVEMBRE 26', 'DÉCEMBRE'].map(id => mkMonth(id));
+  detectYears(months);
+
+  it('deux mois homonymes sans suffixe : l’année de la date tranche', () => {
+    expect(monthIdForDate(months, '2026-12-09')).toBe('DÉCEMBRE');
+    expect(monthIdForDate(months, '2025-12-20')).toBe('DECEMBRE');
+  });
+
+  it('mois suffixé et mois d’origine', () => {
+    expect(monthIdForDate(months, '2026-10-02')).toBe('OCTOBRE 26');
+    expect(monthIdForDate(months, '2025-10-02')).toBe('OCTOBRE');
+    expect(monthIdForDate(months, '2026-08-03')).toBe('AOÛT');
+    expect(monthIdForDate(months, '2026-02-14')).toBe('FEVRIER');
+  });
+
+  it('aucun mois pour cette période : null, jamais le même mois d’une autre année', () => {
+    expect(monthIdForDate(months, '2027-01-05')).toBeNull();
+    expect(monthIdForDate(months, '2025-09-30')).toBeNull();
+  });
+
+  it('date vide ou mal formée, liste vide', () => {
+    expect(monthIdForDate(months, '')).toBeNull();
+    expect(monthIdForDate(months, '2026-13-01')).toBeNull();
+    expect(monthIdForDate([], '2026-12-09')).toBeNull();
+    expect(monthIdForDate(undefined as never, '2026-12-09')).toBeNull();
+  });
+
+  it('année inconnue (_year pas encore posé) : le seul candidat est accepté, pas deux', () => {
+    expect(monthIdForDate([mkMonth('MARS')], '2026-03-10')).toBe('MARS');
+    expect(monthIdForDate([mkMonth('MARS 27')], '2027-03-10')).toBe('MARS 27');
+    expect(monthIdForDate([mkMonth('DECEMBRE'), mkMonth('DÉCEMBRE')], '2026-12-09')).toBeNull();
   });
 });
