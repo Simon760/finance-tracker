@@ -118,8 +118,9 @@ octobre ont `rate: 0` (il n'était pas à Dubaï : pas de taux EUR/AED à reteni
 
 **Récap toutes années** : `revOverallStats()` (`lib/revenusStats.ts`, testée), exposé par
 `useRevenus().overall` — rien n'est stocké, tout se recalcule à chaque entrée. Desktop :
-bouton « Récap » en tête du sélecteur d'année (`page === 'recap'`) ; mobile : pilule
-« Récap » des vues Année / Récap (`view === 'all'`).
+bouton « Récap » À CÔTÉ de Tracker / Global (`page === 'recap'`), pas dans le sélecteur
+d'année (demandé par l'utilisateur) — depuis le récap, choisir une année ouvre sa vue
+Global ; mobile : pilule « Récap » des vues Année / Récap (`view === 'all'`).
 - Chaque année est calculée par `revAnnualStats` avec SON objectif → mêmes chiffres que
   sa vue « Année », au centime (testé).
 - L'année en cours est comparée à l'an dernier À LA MÊME DATE (`prev`), une année
@@ -127,6 +128,13 @@ bouton « Récap » en tête du sélecteur d'année (`page === 'recap'`) ; mobil
   (le mois en cours face au mois entier de l'an dernier = faux recul).
 - Clients regroupés sans tenir compte de la casse (2025 saisi « Jean Dupont », 2026
   « JEAN DUPONT »), nom affiché = dernière écriture. La vue Année, elle, reste exacte.
+- **Classement des mois** (`monthRows`, `sortRevMonths()` / `nextRevRankSort()`, testés) :
+  une ligne par mois commencé ayant des revenus, toutes années — encaissé, écart et % face
+  à l'objectif de SON année, écart avec le même mois de l'an dernier (absent pour le mois
+  en cours). Classable comme le récap du Dashboard, dont il partage la règle
+  (`lib/rankSort.ts`) ; défaut = meilleurs mois en haut. Desktop : en-têtes à flèche,
+  12 lignes puis « Tout voir » ; mobile : pastilles, 6 lignes. Le tableau « Mois par
+  mois » (une colonne par année) reste, lui, dans l'ordre du calendrier.
 - Tableaux larges du récap : conteneur `overflow-x-auto w-0 min-w-full`. Sans ça la
   largeur intrinsèque du tableau élargit `main` (enfant flex) et toute la page défile.
 
@@ -301,7 +309,8 @@ entamé tirait les deux courbes mensuelles vers zéro et diluait les moyennes d�
 réel — dépenses, revenus, delta (revenus − dépenses), taux d'épargne (delta ÷ revenus,
 absent sans revenu) — dans la devise affichée. **La courbe « Dépenses & Revenus » est
 dérivée de ces lignes** (`evoData`) : tableau et courbe ne peuvent pas diverger.
-`sortRecap()` / `nextRecapSort()` : clic sur un indicateur = du plus grand au plus petit,
+`sortRecap()` / `nextRecapSort()` (règle commune dans `lib/rankSort.ts`, partagée avec le
+classement des mois de Revenus) : clic sur un indicateur = du plus grand au plus petit,
 2e clic = sens inverse ; défaut = chronologique, plus récent en haut ; une valeur absente
 reste en bas dans les deux sens. Desktop : tableau à en-têtes cliquables + lignes Total
 et Moyenne. Mobile : pastilles d'indicateur au-dessus d'une liste (6 mois, « Tout voir »),

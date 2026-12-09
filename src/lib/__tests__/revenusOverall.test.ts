@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { revAnnualStats, revOverallStats } from '../revenusStats';
+import { revAnnualStats, revOverallStats, sortRevMonths, nextRevRankSort, REV_RANK_DEFAULT_SORT } from '../revenusStats';
 import { revYearView, isFutureRevMonth } from '../utils';
 import { entry } from './helpers';
 
@@ -126,12 +126,53 @@ describe('récap toutes années des revenus', () => {
     expect(O.total.clients).toBe(3);
   });
 
+  it('classement des mois : une ligne par mois commencé ayant des revenus, toutes années', () => {
+    const ids = O.monthRows.map(r => r.id);
+    expect(ids).toEqual(['2025-01', '2025-03', '2025-09', '2025-12', '2026-01', '2026-03', '2026-09']);
+    expect(O.monthRows.reduce((s, r) => s + r.cashed, 0)).toBe(O.total.cashed);
+    const row = (id: string) => O.monthRows.find(r => r.id === id)!;
+    // Chaque mois est comparé à l'objectif de SON année (5 000 en 2025, 8 000 en 2026)
+    expect(row('2025-01')).toMatchObject({ label: 'Janvier 2025', name: 'JANVIER', year: 2025, cashed: 7000, delta: 2000, pct: 140 });
+    expect(row('2026-01')).toMatchObject({ label: 'Janvier 2026', cashed: 9000, delta: 1000, pct: 112.5 });
+    expect(row('2025-12').label).toBe('Décembre 2025');
+    // Écart avec le même mois de l'année d'avant — mêmes valeurs que le tableau par année
+    expect(row('2026-01')).toMatchObject({ prev: 7000, vsPrev: 2000 });
+    expect(row('2026-03')).toMatchObject({ prev: 2000, vsPrev: -500 });
+    expect(row('2026-03').vsPrev).toBe(O.matrix.find(m => m.name === 'MARS')!.delta);
+    expect(row('2025-01')).toMatchObject({ prev: null, vsPrev: null });   // pas de 2024
+    // Mois en cours : pas d'écart (15 jours face à un mois entier)
+    expect(row('2026-09')).toMatchObject({ partial: true, cashed: 2500, prev: 3500, vsPrev: null });
+  });
+
+  it('classement : par défaut les meilleurs mois en haut, puis au choix', () => {
+    const ids = (key: Parameters<typeof nextRevRankSort>[1], dir: 'asc' | 'desc') =>
+      sortRevMonths(O.monthRows, { key, dir }).map(r => r.id);
+    const best = sortRevMonths(O.monthRows, REV_RANK_DEFAULT_SORT);
+    expect(best.map(r => r.id)).toEqual(['2026-01', '2025-01', '2025-12', '2025-09', '2026-09', '2025-03', '2026-03']);
+    expect(best[0]).toMatchObject({ name: O.total.best!.name, year: O.total.best!.year, cashed: O.total.best!.cashed });
+    expect(ids('cashed', 'asc')[0]).toBe('2026-03');
+    expect(ids('month', 'desc')).toEqual(['2026-09', '2026-03', '2026-01', '2025-12', '2025-09', '2025-03', '2025-01']);
+    // Écart en € et % : chacun face à l'objectif de l'année du mois
+    expect(ids('delta', 'desc')).toEqual(['2025-01', '2026-01', '2025-12', '2025-09', '2025-03', '2026-09', '2026-03']);
+    expect(ids('pct', 'desc')).toEqual(['2025-01', '2026-01', '2025-12', '2025-09', '2025-03', '2026-09', '2026-03']);
+    // Sans point de comparaison : en bas dans les deux sens, du plus récent au plus ancien
+    expect(ids('vsPrev', 'desc')).toEqual(['2026-01', '2026-03', '2026-09', '2025-12', '2025-09', '2025-03', '2025-01']);
+    expect(ids('vsPrev', 'asc')).toEqual(['2026-03', '2026-01', '2026-09', '2025-12', '2025-09', '2025-03', '2025-01']);
+    expect(O.monthRows.map(r => r.id)[0]).toBe('2025-01');      // liste d'origine intacte
+  });
+
+  it('classement : même colonne → sens inversé, autre colonne → du plus grand au plus petit', () => {
+    expect(nextRevRankSort({ key: 'cashed', dir: 'desc' }, 'cashed')).toEqual({ key: 'cashed', dir: 'asc' });
+    expect(nextRevRankSort({ key: 'cashed', dir: 'asc' }, 'pct')).toEqual({ key: 'pct', dir: 'desc' });
+  });
+
   it('table vide : rien à afficher, pas d’erreur', () => {
     const E = revOverallStats({}, objOf, TODAY);
     expect(E.years).toEqual([]);
     expect(E.total.cashed).toBe(0);
     expect(E.total.best).toBeNull();
     expect(E.cmp).toEqual([null, null]);
+    expect(E.monthRows).toEqual([]);
     expect(revOverallStats(undefined, objOf, TODAY).clients).toEqual([]);
   });
 });

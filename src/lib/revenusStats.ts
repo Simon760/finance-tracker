@@ -2,6 +2,7 @@ import { MOIS_LIST, REV_YEAR_COLORS } from './constants';
 import { RevenuEntry } from './types';
 import { isFutureRevMonth, revKeyPeriod, revYearView } from './revenus';
 import { shortMonth } from './utils';
+import { nextRankSort, RankSort, sortRanked } from './rankSort';
 
 export interface RevClientStat {
   client: string;
@@ -194,6 +195,54 @@ export interface RevOverallClient {
   pct: number;
 }
 
+/** Un mois du classement « tous les mois, toutes années » (mois commencés ayant des revenus). */
+export interface RevMonthRow {
+  /** Clé stable : « 2025-08 ». */
+  id: string;
+  /** Nom du mois dans la table (« AOÛT ») — sert à ouvrir le mois. */
+  name: string;
+  year: number;
+  /** « Août 2025 » */
+  label: string;
+  /** Rang chronologique. */
+  order: number;
+  cashed: number;
+  /** Encaissé − objectif mensuel de SON année. */
+  delta: number;
+  /** % de l'objectif mensuel de son année. */
+  pct: number;
+  /** Encaissé du même mois l'année précédente ; null si ce mois-là n'a pas de revenus. */
+  prev: number | null;
+  /** Écart avec ce même mois ; null sans point de comparaison, ou pour le mois en cours. */
+  vsPrev: number | null;
+  /** Mois calendaire en cours : arrêté à aujourd'hui. */
+  partial: boolean;
+}
+
+export type RevRankKey = 'month' | 'cashed' | 'delta' | 'pct' | 'vsPrev';
+export type RevRankSort = RankSort<RevRankKey>;
+
+/** Colonnes du classement, dans l'ordre d'affichage (desktop : en-têtes ; mobile : pastilles). */
+export const REV_RANK_COLS: { key: RevRankKey; label: string; short: string }[] = [
+  { key: 'month', label: 'Mois', short: 'Mois' },
+  { key: 'cashed', label: 'Encaissé', short: 'Encaissé' },
+  { key: 'delta', label: 'vs objectif', short: 'vs objectif' },
+  { key: 'pct', label: '% de l’objectif', short: '% objectif' },
+  { key: 'vsPrev', label: 'vs an dernier', short: 'vs an dernier' },
+];
+
+/** Tri par défaut : les meilleurs mois en haut (le tableau par année, lui, suit le calendrier). */
+export const REV_RANK_DEFAULT_SORT: RevRankSort = { key: 'cashed', dir: 'desc' };
+
+/** Même règle que le récap du Dashboard (`lib/rankSort`) : valeur absente en bas, égalité → plus récent. */
+export function sortRevMonths(rows: RevMonthRow[], sort: RevRankSort): RevMonthRow[] {
+  return sortRanked(rows, sort.dir, r => (sort.key === 'month' ? r.order : r[sort.key]));
+}
+
+export function nextRevRankSort(cur: RevRankSort, key: RevRankKey): RevRankSort {
+  return nextRankSort(cur, key);
+}
+
 /** Couleur de série d'une année : la plus récente en vert, les précédentes en remontant. */
 export function revYearColor(yearList: number[], year: number): string {
   const back = yearList.length - 1 - yearList.indexOf(year);
@@ -291,6 +340,29 @@ export function revOverallStats(
     return { name, cells, delta };
   });
 
+  // Classement : une ligne par mois COMMENCÉ ayant des revenus, toutes années confondues.
+  // Mêmes chiffres que la matrice ci-dessus (issus de `revAnnualStats`), et même règle
+  // pour l'écart avec l'an dernier : jamais sur le mois en cours.
+  const monthRows: RevMonthRow[] = [];
+  per.forEach(({ y, A }, i) => {
+    const before = i > 0 && per[i - 1].y === y - 1 ? per[i - 1] : null;
+    A.monthData.forEach((m, idx) => {
+      if (!m.hasData || m.future) return;
+      const partial = y === curYear && idx === curIdx;
+      const p = before ? before.A.monthData[idx] : null;
+      const prev = p && p.hasData ? p.cashed : null;
+      monthRows.push({
+        id: `${y}-${String(idx + 1).padStart(2, '0')}`,
+        name: m.name, year: y,
+        label: `${m.name.charAt(0)}${m.name.slice(1).toLowerCase()} ${y}`,
+        order: y * 12 + idx,
+        cashed: m.cashed, delta: m.delta, pct: m.pct,
+        prev, vsPrev: prev == null || partial ? null : m.cashed - prev,
+        partial,
+      });
+    });
+  });
+
   // Graphes : une série par année (clé = l'année). Un mois pas commencé n'a pas de point.
   const bars = names.map((name, idx) => {
     const row: Record<string, number | string | null> = { name: shortMonth(name) };
@@ -364,7 +436,7 @@ export function revOverallStats(
   })).sort((a, b) => b.total - a.total);
 
   return {
-    yearList, years, cmp, matrix, bars, cumul, sources, clients,
+    yearList, years, cmp, matrix, monthRows, bars, cumul, sources, clients,
     total: {
       cashed, contracted, activeMonths,
       avg: activeMonths > 0 ? cashed / activeMonths : 0,

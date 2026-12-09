@@ -1,6 +1,7 @@
 import { Month, Poste, RevenuEntry } from './types';
 import { sumEur, toAed, monthRevenuConfirmedEur, monthRevenuConfirmedAed } from './utils';
 import { monthLabel } from './labels';
+import { nextRankSort, RankSort, sortRanked } from './rankSort';
 
 /** Une ligne du récap mensuel du Dashboard, dans la devise affichée. */
 export interface MonthRecapRow {
@@ -18,7 +19,7 @@ export interface MonthRecapRow {
 }
 
 export type RecapKey = 'month' | 'depenses' | 'revenus' | 'delta' | 'rate';
-export interface RecapSort { key: RecapKey; dir: 'asc' | 'desc' }
+export type RecapSort = RankSort<RecapKey>;
 
 /** Colonnes du récap, dans l'ordre d'affichage (desktop : en-têtes ; mobile : pastilles). */
 export const RECAP_COLS: { key: RecapKey; label: string; short: string }[] = [
@@ -60,22 +61,12 @@ export function buildMonthRecap(
  * sans revenu) reste EN BAS dans les deux sens ; à égalité, le mois le plus récent d'abord.
  */
 export function sortRecap(rows: MonthRecapRow[], sort: RecapSort): MonthRecapRow[] {
-  const val = (r: MonthRecapRow) => (sort.key === 'month' ? r.order : r[sort.key]);
-  return [...rows].sort((a, b) => {
-    const va = val(a); const vb = val(b);
-    if (va == null || vb == null) {
-      if (va == null && vb == null) return b.order - a.order;
-      return va == null ? 1 : -1;
-    }
-    const d = sort.dir === 'asc' ? va - vb : vb - va;
-    return d !== 0 ? d : b.order - a.order;
-  });
+  return sortRanked(rows, sort.dir, r => (sort.key === 'month' ? r.order : r[sort.key]));
 }
 
 /** Clic sur une colonne : la même → sens inversé ; une autre → du plus grand au plus petit. */
 export function nextRecapSort(cur: RecapSort, key: RecapKey): RecapSort {
-  if (cur.key === key) return { key, dir: cur.dir === 'desc' ? 'asc' : 'desc' };
-  return { key, dir: 'desc' };
+  return nextRankSort(cur, key);
 }
 
 /** Totaux du récap ; le taux d'épargne est celui de l'ensemble (pas une moyenne de taux). */

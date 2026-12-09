@@ -9,7 +9,7 @@ import Modal from '@/components/ui/Modal';
 import RankedBars from '@/components/ui/RankedBars';
 import { f$, f0, sameWeekdayDatesInMonth, todayISO } from '@/lib/utils';
 import { useRevenus } from '@/lib/useRevenus';
-import { revAnnualStats, revYearColor } from '@/lib/revenusStats';
+import { revAnnualStats, revYearColor, sortRevMonths, nextRevRankSort, REV_RANK_COLS, REV_RANK_DEFAULT_SORT, RevRankSort } from '@/lib/revenusStats';
 import { shortDay } from '@/lib/labels';
 import RecurringBanner from '@/components/RecurringBanner';
 import { MOIS_LIST, REV_COLORS } from '@/lib/constants';
@@ -19,6 +19,7 @@ import {
   ReferenceLine, LineChart, Line,
 } from 'recharts';
 import { chartTheme, chartTooltipStyle } from '@/lib/chartTheme';
+import { ArrowDown, ArrowUp, ArrowUpDown } from 'lucide-react';
 
 
 /** Small KPI card with emoji icon (matches old HTML "solde-card" pattern) */
@@ -112,6 +113,9 @@ export default function RevenusPage() {
   // tracker = un mois · global = une année · recap = toutes les années
   const [page, setPage] = useState<'tracker' | 'global' | 'recap'>('tracker');
   const [allClients, setAllClients] = useState(false);
+  // Classement des mois du récap : tri local, non mémorisé (comme le récap du Dashboard)
+  const [rankSort, setRankSort] = useState<RevRankSort>(REV_RANK_DEFAULT_SORT);
+  const [allRank, setAllRank] = useState(false);
 
   const { updateObjectif, addCategory, removeCategory } = R;
 
@@ -647,6 +651,8 @@ export default function RevenusPage() {
     // du tableau, sinon elle élargit toute la page sur un écran de 1280 px.
     const scroll = 'overflow-x-auto w-0 min-w-full';
     const shownClients = allClients ? O.clients : O.clients.slice(0, 15);
+    const ranked = sortRevMonths(O.monthRows, rankSort);
+    const shownRank = allRank ? ranked : ranked.slice(0, 12);
     const sameDate = `${todayKey.slice(8)}/${todayKey.slice(5, 7)}`;
     return (
       <>
@@ -831,6 +837,68 @@ export default function RevenusPage() {
           </div>
         </div>
 
+        {/* Classement des mois, toutes années — clic sur un en-tête = classement, 2e clic = sens inverse */}
+        {O.monthRows.length > 1 && (
+          <div className="bg-bg-3 border border-border rounded-lg overflow-hidden mb-5 shadow-inset-border">
+            <div className="px-4 py-3 border-b border-border flex items-baseline justify-between gap-3">
+              <span className="text-[13px] font-semibold tracking-tight">🥇 Classement des mois</span>
+              <span className="text-[10px] text-t-4">
+                {O.monthRows.length} mois · cliquer sur une colonne pour classer
+                {O.monthRows.length > 12 && (
+                  <button type="button" onClick={() => setAllRank(v => !v)} className="ml-3 text-t-1 font-semibold cursor-pointer hover:underline">
+                    {allRank ? 'Voir les 12 premiers' : 'Tout voir'}
+                  </button>
+                )}
+              </span>
+            </div>
+            <div className={scroll}>
+            <table className="w-full border-collapse min-w-[720px]">
+              <thead>
+                <tr className="bg-bg-2">
+                  {REV_RANK_COLS.map(c => {
+                    const on = rankSort.key === c.key;
+                    const Icon = !on ? ArrowUpDown : rankSort.dir === 'desc' ? ArrowDown : ArrowUp;
+                    return (
+                      <th key={c.key} aria-sort={on ? (rankSort.dir === 'asc' ? 'ascending' : 'descending') : 'none'} className={`px-4 py-0 font-normal ${c.key === 'month' ? 'text-left' : 'text-right'}`}>
+                        <button
+                          type="button"
+                          onClick={() => setRankSort(v => nextRevRankSort(v, c.key))}
+                          className={`inline-flex items-center gap-1.5 py-2 text-[10px] uppercase tracking-[0.12em] font-semibold whitespace-nowrap cursor-pointer transition-colors hover:text-t-1 ${on ? 'text-t-1' : 'text-t-3'}`}
+                        >
+                          {c.label}
+                          <Icon size={11} className={on ? '' : 'opacity-50'} />
+                        </button>
+                      </th>
+                    );
+                  })}
+                </tr>
+              </thead>
+              <tbody>
+                {shownRank.map(r => (
+                  <tr key={r.id} className="border-b border-border last:border-0 tr-hover cursor-pointer transition-colors" onClick={() => openMonth(r.year, r.name)}>
+                    <td className="px-4 py-2.5 text-[13px] font-semibold tracking-tight whitespace-nowrap">
+                      <span className="inline-block w-2 h-2 rounded-full mr-2" style={{ background: colorOf(r.year) }} />
+                      {r.label}
+                      {r.partial && <span className="ml-2 text-[9px] font-semibold tracking-[0.05em] px-1.5 py-[2px] rounded text-info bg-info/10">EN COURS</span>}
+                    </td>
+                    <td className={`px-4 py-2.5 text-right ${num} font-semibold`}>{f$(r.cashed)} €</td>
+                    <td className={`px-4 py-2.5 text-right ${num} font-semibold ${tone(r.delta)}`}>{signed(r.delta)}</td>
+                    <td className="px-4 py-2.5 text-right">
+                      <span className={`text-[10px] font-semibold px-2 py-0.5 rounded-full border ${r.pct >= 100 ? 'text-accent bg-accent/10 border-accent/25' : 'text-warning bg-warning/10 border-warning/25'}`}>{r.pct.toFixed(0)}%</span>
+                    </td>
+                    <td className="px-4 py-2.5 text-right whitespace-nowrap" title={r.prev != null ? `${f$(r.prev)} € en ${r.label.split(' ')[0].toLowerCase()} ${r.year - 1}${r.partial ? ' · comparé une fois le mois terminé' : ''}` : undefined}>
+                      {r.vsPrev != null
+                        ? <span className={`${num} font-semibold ${tone(r.vsPrev)}`}>{signed(r.vsPrev)}</span>
+                        : <span className="text-t-4">—</span>}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+            </div>
+          </div>
+        )}
+
         {/* Graphes : une série par année */}
         <div className="grid grid-cols-2 gap-3 mb-5 max-lg:grid-cols-1">
           <div className="bg-bg-3 border border-border rounded-lg p-4 shadow-inset-border" style={{ height: 300 }}>
@@ -961,18 +1029,19 @@ export default function RevenusPage() {
         <div className="flex items-center gap-2">
           {years.length > 1 && (
             <div className="flex bg-bg-3 border border-border rounded-md overflow-hidden p-0.5 gap-0.5" title="Année affichée">
-              {/* Récap = toutes les années ; choisir une année en sort (vers la vue annuelle) */}
-              {R.overall.years.length > 0 && (
-                <button onClick={() => setPage('recap')} title="Toutes les années" className={`px-3 py-1.5 text-xs font-semibold rounded transition-all cursor-pointer ${page === 'recap' ? 'bg-bg-4 text-t-1 shadow-sm' : 'text-t-3 hover:text-t-2'}`}>Récap</button>
-              )}
+              {/* Depuis le récap (toutes les années), choisir une année ouvre sa vue annuelle */}
               {years.map(y => (
                 <button key={y} onClick={() => { setYear(y); if (page === 'recap') setPage('global'); }} className={`px-3 py-1.5 text-xs font-semibold rounded transition-all cursor-pointer ${year === y && page !== 'recap' ? 'bg-bg-4 text-t-1 shadow-sm' : 'text-t-3 hover:text-t-2'}`}>{y}</button>
               ))}
             </div>
           )}
+          {/* Tracker = un mois · Global = une année · Récap = toutes les années */}
           <div className="flex bg-bg-3 border border-border rounded-md overflow-hidden p-0.5 gap-0.5">
             <button onClick={() => setPage('tracker')} className={`px-3.5 py-1.5 text-xs font-semibold rounded transition-all cursor-pointer ${page === 'tracker' ? 'bg-bg-4 text-t-1 shadow-sm' : 'text-t-3 hover:text-t-2'}`}>Tracker</button>
             <button onClick={() => setPage('global')} className={`px-3.5 py-1.5 text-xs font-semibold rounded transition-all cursor-pointer ${page === 'global' ? 'bg-bg-4 text-t-1 shadow-sm' : 'text-t-3 hover:text-t-2'}`}>Global</button>
+            {R.overall.years.length > 0 && (
+              <button onClick={() => setPage('recap')} title="Toutes les années" className={`px-3.5 py-1.5 text-xs font-semibold rounded transition-all cursor-pointer ${page === 'recap' ? 'bg-bg-4 text-t-1 shadow-sm' : 'text-t-3 hover:text-t-2'}`}>Récap</button>
+            )}
           </div>
           <button onClick={() => openAdd()} className="btn btn-primary">
             + Nouveau revenu

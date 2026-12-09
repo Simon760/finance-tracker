@@ -2,11 +2,11 @@
 
 import { useEffect, useMemo, useState } from 'react';
 import { BarChart, Bar, XAxis, Tooltip, ResponsiveContainer, Cell, ReferenceLine, LineChart, Line } from 'recharts';
-import { Plus, ChevronDown, ChevronLeft, ChevronRight, BarChart3, CalendarDays, Target, Tags, Check, Trash2, Coins } from 'lucide-react';
+import { Plus, ChevronDown, ChevronLeft, ChevronRight, BarChart3, CalendarDays, Target, Tags, Check, Trash2, Coins, ArrowDown, ArrowUp } from 'lucide-react';
 import { useApp } from '@/context/AppProvider';
 import { f$, f0, sameWeekdayDatesInMonth, todayISO } from '@/lib/utils';
 import { useRevenus } from '@/lib/useRevenus';
-import { revAnnualStats, revYearColor, RevOverallClient } from '@/lib/revenusStats';
+import { revAnnualStats, revYearColor, RevOverallClient, sortRevMonths, nextRevRankSort, REV_RANK_COLS, REV_RANK_DEFAULT_SORT, RevRankSort } from '@/lib/revenusStats';
 import { MOIS_LIST, REV_COLORS } from '@/lib/constants';
 import { RevenuEntry } from '@/lib/types';
 import { shortDay } from '@/lib/labels';
@@ -38,6 +38,9 @@ export default function MobileRevenus() {
   const view = viewRaw === 'all' && O.years.length === 0 ? 'year' : viewRaw;
   const [sheet, setSheet] = useState<'picker' | 'objectif' | 'cats' | 'clients' | 'clientsAll' | null>(null);
   const [editing, setEditing] = useState<{ month: string; idx: number } | null>(null);
+  // Classement des mois du récap : tri local, non mémorisé (comme le récap de Stats)
+  const [rankSort, setRankSort] = useState<RevRankSort>(REV_RANK_DEFAULT_SORT);
+  const [allRank, setAllRank] = useState(false);
   const today = todayISO();
   const obj = R.objectif; // objectif mensuel de l'ANNÉE affichée
 
@@ -352,6 +355,7 @@ export default function MobileRevenus() {
         const T = O.total;
         const last = O.years[O.years.length - 1];
         const [yA, yB] = O.cmp;
+        const ranked = sortRevMonths(O.monthRows, rankSort);
         return (
           <>
             <div className="flex flex-col items-center pt-3 pb-5">
@@ -456,6 +460,41 @@ export default function MobileRevenus() {
                 );
               })}
             </MCard>
+
+            {/* Classement de tous les mois : une pastille par indicateur, 2e appui = sens inverse */}
+            {O.monthRows.length > 1 && (
+              <>
+                <MLabel right={O.monthRows.length > 6 ? <button type="button" onClick={() => setAllRank(v => !v)} className="text-[13px] text-t-1 font-medium h-10 -my-1.5 px-2 -mr-2">{allRank ? 'Réduire' : 'Tout voir'}</button> : undefined}>Classement des mois</MLabel>
+                <div className="flex gap-2 overflow-x-auto m-noscroll pb-2.5">
+                  {REV_RANK_COLS.map(c => {
+                    const on = rankSort.key === c.key;
+                    return (
+                      <MPill key={c.key} active={on} onClick={() => setRankSort(v => nextRevRankSort(v, c.key))}>
+                        {c.short}
+                        {on && (rankSort.dir === 'desc' ? <ArrowDown size={14} aria-label="décroissant" /> : <ArrowUp size={14} aria-label="croissant" />)}
+                      </MPill>
+                    );
+                  })}
+                </div>
+                <MCard className="mb-4">
+                  {(allRank ? ranked : ranked.slice(0, 6)).map((r, k) => (
+                    <div key={r.id}>
+                      {k > 0 && <MDivider />}
+                      <MRow
+                        className="!min-h-[50px]"
+                        icon={<span className="w-2.5 h-2.5 rounded-full shrink-0 mx-1" style={{ background: revYearColor(O.yearList, r.year) }} />}
+                        title={r.label}
+                        // Sous 375 px, « de l’objectif » saute : sinon l'écart avec l'an dernier est coupé
+                        sub={<span className="mono-value">{r.partial && <><span className="text-info">En cours</span> · </>}{Math.round(r.pct)} %<span className="max-[374px]:hidden"> de l’objectif</span>{r.vsPrev != null && <> · <span className={toneOf(r.vsPrev)}>{signed0(r.vsPrev)}</span> vs {r.year - 1}</>}</span>}
+                        right={<span className="mono-value">{f$(r.cashed)} €</span>}
+                        rightSub={<span className={`mono-value ${toneOf(r.delta)}`}>{signed0(r.delta)}</span>}
+                        onClick={() => { setYear(r.year); R.setTab(r.name); setView('month'); window.scrollTo(0, 0); }}
+                      />
+                    </div>
+                  ))}
+                </MCard>
+              </>
+            )}
 
             {O.sources.length > 0 && (
               <>
