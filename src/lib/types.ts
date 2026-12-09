@@ -111,7 +111,10 @@ export interface RevenuEntry {
 }
 
 export interface RevenuState {
+  /** Objectif mensuel par défaut : celui des années sans objectif propre (cf. `objectifs`). */
   objectif: number;
+  /** Objectif mensuel propre à une année (« 2025 » → 5000). Lire via `revObjectif()`. */
+  objectifs?: Record<string, number>;
   objectifAnnuel?: number;
   categories: string[];
   months: Record<string, RevenuEntry[]>;

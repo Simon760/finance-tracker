@@ -5,6 +5,7 @@ import {
   isFutureRevMonth, currentRevMonth,
   revKey, revKeyPeriod, resolveRevKey, revYearView, revYears, monthPeriod, isLegacyMonth,
   buildRevenuEntry, revenuToForm, addRevenu, removeRevenu, updateRevenu, confirmRevenu,
+  revObjectif, withRevObjectif, detectYears,
 } from '../utils';
 import { mkMonth, entry } from './helpers';
 
@@ -295,5 +296,75 @@ describe('écritures dans la table Revenus (sans jamais modifier l’originale)'
     expect(r.months.MAI[1].status).toBe('confirmed');
     expect(src.MAI[1].status).toBe('preview');
     expect(confirmRevenu(src, 'MAI', 9, 4.3).frozen).toBeUndefined();
+  });
+});
+
+describe('objectif mensuel par année', () => {
+  const rev = {
+    objectif: 8000, categories: [],
+    objectifs: { '2025': 5000 },
+    months: { 'JANVIER 25': [entry()], MARS: [entry()], 'JANVIER 27': [] },
+  };
+
+  it('lit l’objectif propre à l’année, sinon l’objectif par défaut', () => {
+    expect(revObjectif(rev, 2025)).toBe(5000);
+    expect(revObjectif(rev, 2026)).toBe(8000);
+    expect(revObjectif(rev, 2030)).toBe(8000);
+    expect(revObjectif({ objectif: 0 }, 2026)).toBe(5000);
+    expect(revObjectif(undefined, 2026)).toBe(5000);
+  });
+
+  it('corriger une année PASSÉE ne change ni le défaut ni les autres années', () => {
+    const out = withRevObjectif(rev, 2025, 6000, new Date(2026, 11, 9));
+    expect(revObjectif(out, 2025)).toBe(6000);
+    expect(out.objectif).toBe(8000);
+    expect(revObjectif(out, 2026)).toBe(8000);
+    expect(rev.objectifs).toEqual({ '2025': 5000 }); // original intact
+  });
+
+  it('changer l’année en cours : le défaut suit, les années déjà saisies gardent le leur', () => {
+    const noOwn = { objectif: 8000, categories: [], months: { 'JANVIER 25': [entry()], MARS: [entry()] } };
+    const out = withRevObjectif(noOwn, 2026, 9000, new Date(2026, 11, 9));
+    expect(out.objectif).toBe(9000);
+    expect(revObjectif(out, 2026)).toBe(9000);
+    expect(revObjectif(out, 2025)).toBe(8000); // figée à ce qu’elle affichait
+    expect(revObjectif(out, 2027)).toBe(9000); // année sans revenu : le défaut
+    // un an plus tard, 2027 change : 2026 ne bouge plus
+    const later = withRevObjectif({ ...out, months: { ...out.months, 'JANVIER 27': [entry()] } }, 2027, 12000, new Date(2027, 0, 5));
+    expect(revObjectif(later, 2026)).toBe(9000);
+    expect(revObjectif(later, 2027)).toBe(12000);
+  });
+});
+
+describe('revenus d’une année passée ajoutés à la table (2025)', () => {
+  const table = {
+    'OCTOBRE 25': [entry({ date: '2025-10-08', cashed: 7000 })],
+    'DÉCEMBRE 25': [entry({ date: '2025-12-11', cashed: 4100.5 })],
+    'JANVIER 25': [entry({ date: '2025-01-01', cashed: 500 })],
+    OCTOBRE: [entry({ date: '2026-10-02', cashed: 2000 })],
+    'DÉCEMBRE': [entry({ date: '2026-12-03', cashed: 900 })],
+  };
+  const months = ['OCTOBRE', 'NOVEMBRE', 'DECEMBRE', 'JANVIER', 'FEVRIER', 'MARS', 'AVRIL', 'MAI', 'JUIN',
+    'JUILLET', 'AOÛT', 'SEPTEMBRE', 'OCTOBRE 26', 'NOVEMBRE 26', 'DÉCEMBRE'].map(id => mkMonth(id));
+  detectYears(months);
+  months[0].earn = 4500; months[2].earn = 4100;
+
+  it('les mois legacy du tracker gardent leur revenu saisi (earn), pas la table', () => {
+    expect(isLegacyMonth(months[0])).toBe(true);
+    expect(monthRevenuConfirmedEur(months[0], table)).toBe(4500);
+    expect(monthRevenuConfirmedEur(months[2], table)).toBe(4100);
+    expect(monthRevenuConfirmedAed(months[0], table, 4)).toBe(4500 * 4);
+  });
+
+  it('les mois de 2026 ne lisent que 2026', () => {
+    expect(monthRevenuConfirmedEur(months[12], table)).toBe(2000); // OCTOBRE 26
+    expect(monthRevenuConfirmedEur(months[14], table)).toBe(900);  // DÉCEMBRE (2026)
+  });
+
+  it('la page Revenus sépare les deux années', () => {
+    expect(Object.keys(revYearView(table, 2025))).toEqual(['JANVIER', 'OCTOBRE', 'DÉCEMBRE']);
+    expect(revYearView(table, 2025)['OCTOBRE'][0].cashed).toBe(7000);
+    expect(Object.keys(revYearView(table, 2026))).toEqual(['OCTOBRE', 'DÉCEMBRE']);
+    expect(revYears(table, new Date(2026, 11, 9))).toEqual([2025, 2026, 2027]);
   });
 });

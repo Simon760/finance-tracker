@@ -7,9 +7,10 @@ import { RevenuEntry } from './types';
 import { MOIS_LIST, monthIndexOf } from './constants';
 import { f$, fetchRate, sameWeekdayDatesInMonth, todayISO } from './utils';
 import { pendingRevenus, applyRevenus, skipOccurrences } from './recurring';
+import { revOverallStats } from './revenusStats';
 import {
   USD_AED_PEG, currentRevMonth, isFutureRevMonth, resolveRevKey, revYearView, revYears,
-  revenuLive, revenusMonthsLive, isRevConfirmed, revFormPerEur, revFormAed,
+  revenuLive, revenusMonthsLive, isRevConfirmed, revFormPerEur, revFormAed, revObjectif, withRevObjectif,
   buildRevenuEntry, revenuToForm, addRevenu, removeRevenu, updateRevenu, confirmRevenu,
 } from './revenus';
 
@@ -60,6 +61,19 @@ export function useRevenus() {
   const viewMonths = useMemo(() => revenusMonthsLive(yearRaw, liveRate), [yearRaw, liveRate]);
 
   const isFuture = (month: string) => isFutureRevMonth(month, year);
+
+  // Récap de TOUTES les années (vue « Récap », desktop + mobile) — recalculé à chaque
+  // entrée ajoutée, modifiée ou confirmée ; chaque année avec SON objectif.
+  const todayKey = todayISO();
+  const { months: revMonths, objectif: revDefaultObj, objectifs: revObjectifs } = rev;
+  const overall = useMemo(
+    () => revOverallStats(
+      revenusMonthsLive(revMonths, liveRate),
+      y => revObjectif({ objectif: revDefaultObj, objectifs: revObjectifs }, y),
+      todayKey,
+    ),
+    [revMonths, revDefaultObj, revObjectifs, liveRate, todayKey],
+  );
 
   /** Clé de stockage d'un mois (nom) pour une année — nom libre : la chaîne telle quelle. */
   const keyOf = (month: string, y: number = year) => {
@@ -223,9 +237,10 @@ export function useRevenus() {
     logChange?.('revenu.confirm', `Confirm revenu ${res.frozen.client || '—'} · ${f$(res.frozen.cashed || 0)} € (${key})`);
   };
 
-  // ─── Réglages : objectif mensuel et catégories ───
+  // ─── Réglages : objectif mensuel (de l'année affichée) et catégories ───
+  const objectif = revObjectif(rev, year);
   const updateObjectif = (val: number) => {
-    setState({ ...state, revenus: { ...rev, objectif: val } });
+    setState({ ...state, revenus: withRevObjectif(rev, year, val) });
     save();
   };
 
@@ -246,10 +261,10 @@ export function useRevenus() {
 
   return {
     updateObjectif, addCategory, removeCategory,
-    rev, categories, liveRate,
+    rev, objectif, categories, liveRate,
     // période
     year, setYear, years, tab, setTab: setCurTab, isFuture,
-    yearRaw, viewMonths, orderedMonths, hasAnyData, clientSuggestions,
+    yearRaw, viewMonths, orderedMonths, hasAnyData, clientSuggestions, overall,
     // formulaire
     formOpen, setFormOpen, isEdit: !!editIdx,
     form, setForm, formMonth, setFormMonth, formYear, setFormYear,

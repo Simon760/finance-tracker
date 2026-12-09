@@ -9,13 +9,14 @@ import Modal from '@/components/ui/Modal';
 import RankedBars from '@/components/ui/RankedBars';
 import { f$, f0, sameWeekdayDatesInMonth, todayISO } from '@/lib/utils';
 import { useRevenus } from '@/lib/useRevenus';
-import { revAnnualStats } from '@/lib/revenusStats';
+import { revAnnualStats, revYearColor } from '@/lib/revenusStats';
+import { shortDay } from '@/lib/labels';
 import RecurringBanner from '@/components/RecurringBanner';
 import { MOIS_LIST, REV_COLORS } from '@/lib/constants';
 import { RevenuEntry } from '@/lib/types';
 import {
   BarChart, Bar, Cell, XAxis, YAxis, CartesianGrid, Tooltip, Legend, ResponsiveContainer,
-  ReferenceLine,
+  ReferenceLine, LineChart, Line,
 } from 'recharts';
 import { chartTheme, chartTooltipStyle } from '@/lib/chartTheme';
 
@@ -95,7 +96,7 @@ export default function RevenusPage() {
   // partagée avec l'affichage mobile — cf. lib/useRevenus.
   const R = useRevenus();
   const {
-    rev, categories, liveRate, year, setYear, years, isFuture, yearRaw, viewMonths,
+    categories, liveRate, year, setYear, years, isFuture, yearRaw, viewMonths,
     form, setForm, formMonth, setFormMonth, formYear, setFormYear,
     rateFor, perEurOf, aedOf, repeatWeekly, setRepeatWeekly, rateTouched, setRateTouched,
     openAdd, openEdit, saveEntry, deleteEntry, confirmEntry,
@@ -108,11 +109,13 @@ export default function RevenusPage() {
   const USD_AED_PEG = R.usdPeg;
   const clientSuggestions = useMemo(() => R.clientSuggestions.map(c => c.name), [R.clientSuggestions]);
 
-  const [page, setPage] = useState<'tracker' | 'global'>('tracker');
+  // tracker = un mois · global = une année · recap = toutes les années
+  const [page, setPage] = useState<'tracker' | 'global' | 'recap'>('tracker');
+  const [allClients, setAllClients] = useState(false);
 
   const { updateObjectif, addCategory, removeCategory } = R;
 
-  const obj = rev.objectif || 5000;
+  const obj = R.objectif; // objectif mensuel de l'ANNÉE affichée
 
   // ─── TRACKER VIEW ───
   const renderTracker = () => {
@@ -330,11 +333,11 @@ export default function RevenusPage() {
             <div className="text-[13px] font-semibold tracking-tight mb-4">⚙️ Paramètres Revenus</div>
             <div className="space-y-3.5">
               <div>
-                <label className="block text-[10px] text-t-3 uppercase tracking-[0.12em] font-semibold mb-1.5">Objectif mensuel (€)</label>
-                <input type="number" className="fi" value={rev.objectif} onChange={e => updateObjectif(parseFloat(e.target.value) || 0)} step="100" />
+                <label className="block text-[10px] text-t-3 uppercase tracking-[0.12em] font-semibold mb-1.5">Objectif mensuel {year} (€)</label>
+                <input type="number" className="fi" value={obj} onChange={e => updateObjectif(parseFloat(e.target.value) || 0)} step="100" />
               </div>
               <div>
-                <label className="block text-[10px] text-t-3 uppercase tracking-[0.12em] font-semibold mb-1.5">Objectif annuel (€)</label>
+                <label className="block text-[10px] text-t-3 uppercase tracking-[0.12em] font-semibold mb-1.5">Objectif annuel {year} (€)</label>
                 <div className="fi bg-bg-2 text-t-2 flex items-center font-mono mono-value">{f$(yearObj)} €</div>
               </div>
               <div>
@@ -481,7 +484,7 @@ export default function RevenusPage() {
             {yearCashed > 0 && (
               <tfoot>
                 <tr className="bg-bg-2">
-                  <td className="px-4 py-2.5 font-bold text-[12px] tracking-tight">TOTAL {new Date().getFullYear()}</td>
+                  <td className="px-4 py-2.5 font-bold text-[12px] tracking-tight">TOTAL {year}</td>
                   <td className="px-4 py-2.5 text-right font-mono font-bold text-xs mono-value">{f$(yearObj)} €</td>
                   <td className="px-4 py-2.5 text-right font-mono font-bold text-xs mono-value">{f$(yearContracted)} €</td>
                   <td className="px-4 py-2.5 text-right font-mono font-bold text-xs mono-value text-accent">{f$(yearCashed)} €</td>
@@ -618,6 +621,337 @@ export default function RevenusPage() {
     );
   };
 
+  // ─── RÉCAP — toutes les années (lib/revenusStats : revOverallStats) ───
+  const renderRecap = () => {
+    const O = R.overall;
+    const T = O.total;
+    if (O.years.length === 0) {
+      return (
+        <div className="bg-bg-3 border border-border rounded-lg px-4 py-12 text-center text-t-3 text-sm shadow-inset-border">
+          Pas encore de revenus à récapituler
+        </div>
+      );
+    }
+    const todayKey = todayISO();
+    const last = O.years[O.years.length - 1];
+    const [yA, yB] = O.cmp;
+    const colorOf = (y: number) => revYearColor(O.yearList, y);
+    const cap = (n: string) => n.charAt(0) + n.slice(1).toLowerCase();
+    const signed = (v: number) => `${v >= 0 ? '+' : ''}${f$(v)} €`;
+    const tone = (v: number) => (v >= 0 ? 'text-accent' : 'text-danger');
+    const openYear = (y: number) => { setYear(y); setPage('global'); };
+    const openMonth = (y: number, m: string) => { setYear(y); setCurTab(m); setPage('tracker'); };
+    const th = 'px-4 py-2 text-[10px] uppercase tracking-[0.12em] text-t-3 font-semibold whitespace-nowrap';
+    const num = 'font-mono text-xs mono-value whitespace-nowrap';
+    // Défilement horizontal DANS la carte : `w-0 min-w-full` annule la largeur intrinsèque
+    // du tableau, sinon elle élargit toute la page sur un écran de 1280 px.
+    const scroll = 'overflow-x-auto w-0 min-w-full';
+    const shownClients = allClients ? O.clients : O.clients.slice(0, 15);
+    const sameDate = `${todayKey.slice(8)}/${todayKey.slice(5, 7)}`;
+    return (
+      <>
+        <div className="grid grid-cols-4 gap-3 mb-5 max-lg:grid-cols-2 max-md:grid-cols-1">
+          <RevKpi
+            icon="💰"
+            label={T.since ? `Encaissé depuis ${T.since.name.toLowerCase()} ${T.since.year}` : 'Encaissé'}
+            value={`${f$(T.cashed)} €`}
+            valueColor="#10b981"
+            accentColor="#10b981"
+            sub={<span className="text-t-3">{T.count} encaissements · {T.clients} clients</span>}
+          />
+          <RevKpi icon="📈" label="Moyenne / mois" value={`${f$(T.avg)} €`} sub={<span className="text-t-3">sur {T.activeMonths} mois avec revenus</span>} />
+          <RevKpi
+            icon="🏆"
+            label="Meilleur mois"
+            value={T.best ? `${f$(T.best.cashed)} €` : '—'}
+            sub={T.best ? <span className="text-t-3">{cap(T.best.name)} {T.best.year}</span> : undefined}
+          />
+          {last.vsPrev != null && last.prev != null ? (
+            <RevKpi
+              icon={last.vsPrev >= 0 ? '✅' : '⚠️'}
+              label={`${last.year} vs ${last.year - 1}${last.current ? ' à la même date' : ''}`}
+              value={signed(last.vsPrev)}
+              valueColor={last.vsPrev >= 0 ? '#10b981' : '#ef4444'}
+              accentColor={last.vsPrev >= 0 ? '#10b981' : '#ef4444'}
+              sub={
+                <span className="text-t-3">
+                  {last.vsPrevPct != null && `${last.vsPrevPct >= 0 ? '+' : ''}${last.vsPrevPct.toFixed(0)} % · `}
+                  {f$(last.prev)} € {last.current ? `au ${sameDate}/${last.year - 1}` : `en ${last.year - 1}`}
+                </span>
+              }
+            />
+          ) : (
+            <RevKpi icon="📝" label="Contracté" value={`${f$(T.contracted)} €`} />
+          )}
+        </div>
+
+        {/* Année par année */}
+        <div className="bg-bg-3 border border-border rounded-lg overflow-hidden mb-5 shadow-inset-border">
+          <div className="px-4 py-3 border-b border-border flex items-baseline justify-between gap-3">
+            <span className="text-[13px] font-semibold tracking-tight">🗓️ Année par année</span>
+            <span className="text-[10px] text-t-4">Chaque année est comparée à son propre objectif · cliquer pour ouvrir l&apos;année</span>
+          </div>
+          <div className={scroll}>
+          <table className="w-full border-collapse min-w-[860px]">
+            <thead>
+              <tr className="bg-bg-2">
+                <th className={`text-left ${th} !px-3`}>Année</th>
+                <th className={`text-right ${th} !px-3`}>Objectif / mois</th>
+                <th className={`text-right ${th} !px-3`}>Contracté</th>
+                <th className={`text-right ${th} !px-3`}>Encaissé</th>
+                <th className={`text-right ${th} !px-3`}>vs objectif annuel</th>
+                <th className={`text-right ${th} !px-3`}>%</th>
+                <th className={`text-right ${th} !px-3`}>Moy. / mois</th>
+                <th className={`text-right ${th} !px-3`}>vs année préc.</th>
+              </tr>
+            </thead>
+            <tbody>
+              {O.years.map(y => (
+                <tr key={y.year} className="border-b border-border last:border-0 tr-hover cursor-pointer transition-colors" onClick={() => openYear(y.year)}>
+                  <td className="px-3 py-2.5 text-[13px] font-semibold tracking-tight whitespace-nowrap">
+                    <span className="inline-block w-2 h-2 rounded-full mr-2" style={{ background: colorOf(y.year) }} />
+                    {y.year}
+                    {y.current && <span className="ml-2 text-[9px] font-semibold tracking-[0.05em] px-1.5 py-[2px] rounded text-info bg-info/10">EN COURS</span>}
+                  </td>
+                  <td className={`px-3 py-2.5 text-right ${num} text-t-2`}>{f$(y.obj)} €</td>
+                  <td className={`px-3 py-2.5 text-right ${num}`}>{f$(y.contracted)} €</td>
+                  <td className={`px-3 py-2.5 text-right ${num} font-semibold`}>{f$(y.cashed)} €</td>
+                  <td className={`px-3 py-2.5 text-right ${num} font-semibold ${tone(y.delta)}`}>{signed(y.delta)}</td>
+                  <td className="px-3 py-2.5 text-right">
+                    <span className={`text-[10px] font-semibold px-2 py-0.5 rounded-full border ${y.pct >= 100 ? 'text-accent bg-accent/10 border-accent/25' : 'text-warning bg-warning/10 border-warning/25'}`}>{y.pct.toFixed(0)}%</span>
+                  </td>
+                  <td className={`px-3 py-2.5 text-right ${num} text-t-2`}>{f$(y.avg)} €</td>
+                  <td className="px-3 py-2.5 text-right whitespace-nowrap" title={y.prev != null ? `${f$(y.prev)} € encaissés en ${y.year - 1}${y.current ? ` au ${sameDate}` : ''}` : undefined}>
+                    {y.vsPrev != null ? (
+                      <>
+                        <span className={`${num} font-semibold ${tone(y.vsPrev)}`}>{signed(y.vsPrev)}</span>
+                        {y.current && <span className="block text-[9px] text-t-4 leading-tight">à la même date</span>}
+                      </>
+                    ) : <span className="text-t-4">—</span>}
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+            {O.years.length > 1 && (
+              <tfoot>
+                <tr className="bg-bg-2">
+                  <td className="px-3 py-2.5 font-bold text-[12px] tracking-tight">TOTAL</td>
+                  <td />
+                  <td className={`px-3 py-2.5 text-right ${num} font-bold`}>{f$(T.contracted)} €</td>
+                  <td className={`px-3 py-2.5 text-right ${num} font-bold text-accent`}>{f$(T.cashed)} €</td>
+                  <td />
+                  <td />
+                  <td className={`px-3 py-2.5 text-right ${num} font-bold`}>{f$(T.avg)} €</td>
+                  <td />
+                </tr>
+              </tfoot>
+            )}
+          </table>
+          </div>
+        </div>
+
+        {/* Mois par mois, une colonne par année */}
+        <div className="bg-bg-3 border border-border rounded-lg overflow-hidden mb-5 shadow-inset-border">
+          <div className="px-4 py-3 border-b border-border flex items-baseline justify-between gap-3">
+            <span className="text-[13px] font-semibold tracking-tight">📅 Mois par mois — encaissé</span>
+            <span className="text-[10px] text-t-4"><span className="text-accent">En vert</span> : meilleur mois de l&apos;année · cliquer sur un montant pour ouvrir le mois</span>
+          </div>
+          <div className={scroll}>
+          <table className="w-full border-collapse" style={{ minWidth: 300 + 160 * O.yearList.length }}>
+            <thead>
+              <tr className="bg-bg-2">
+                <th className={`text-left ${th}`}>Mois</th>
+                {O.yearList.map(y => <th key={y} className={`text-right ${th}`}>{y}</th>)}
+                {yA != null && yB != null && <th className={`text-right ${th}`}>Écart {yB} vs {yA}</th>}
+              </tr>
+            </thead>
+            <tbody>
+              {O.matrix.map(m => (
+                <tr key={m.name} className="border-b border-border last:border-0">
+                  <td className="px-4 py-2 text-[13px] font-semibold tracking-tight">{cap(m.name)}</td>
+                  {O.yearList.map(y => {
+                    const c = m.cells[y];
+                    const isBest = O.years.find(r => r.year === y)?.best?.name === m.name;
+                    return (
+                      <td key={y} className="px-4 py-2 text-right whitespace-nowrap">
+                        {!c.hasData ? <span className="text-t-4">—</span> : (
+                          <>
+                            {c.partial && <span className="text-[9px] font-semibold tracking-[0.05em] px-1.5 py-[2px] rounded text-info bg-info/10 mr-2">EN COURS</span>}
+                            {c.future && <span className="text-[9px] font-semibold tracking-[0.05em] px-1.5 py-[2px] rounded text-info bg-info/10 mr-2">À VENIR</span>}
+                            <button
+                              type="button"
+                              onClick={() => openMonth(y, m.name)}
+                              className={`${num} cursor-pointer hover:underline ${c.future ? 'text-t-4' : isBest ? 'text-accent font-semibold' : ''}`}
+                              title={isBest ? `Meilleur mois de ${y}` : undefined}
+                            >
+                              {f$(c.cashed)} €
+                            </button>
+                          </>
+                        )}
+                      </td>
+                    );
+                  })}
+                  {yA != null && yB != null && (
+                    <td className="px-4 py-2 text-right">
+                      {m.delta != null
+                        ? <span className={`${num} font-semibold ${tone(m.delta)}`}>{signed(m.delta)}</span>
+                        : <span className="text-t-4">—</span>}
+                    </td>
+                  )}
+                </tr>
+              ))}
+            </tbody>
+            <tfoot>
+              <tr className="bg-bg-2">
+                <td className="px-4 py-2.5 font-bold text-[12px] tracking-tight">TOTAL</td>
+                {O.years.map(y => <td key={y.year} className={`px-4 py-2.5 text-right ${num} font-bold`}>{f$(y.cashed)} €</td>)}
+                {yA != null && yB != null && (
+                  <td className="px-4 py-2.5 text-right whitespace-nowrap">
+                    {last.vsPrev != null && (
+                      <>
+                        {last.current && <span className="text-[9px] text-t-4 mr-2">à la même date</span>}
+                        <span className={`${num} font-bold ${tone(last.vsPrev)}`}>{signed(last.vsPrev)}</span>
+                      </>
+                    )}
+                  </td>
+                )}
+              </tr>
+              <tr className="bg-bg-2 border-t border-border">
+                <td className="px-4 py-2 text-[11px] text-t-3 font-semibold tracking-tight">Moyenne / mois</td>
+                {O.years.map(y => <td key={y.year} className={`px-4 py-2 text-right ${num} text-t-2`}>{f$(y.avg)} €</td>)}
+                {yA != null && yB != null && <td />}
+              </tr>
+              <tr className="bg-bg-2 border-t border-border">
+                <td className="px-4 py-2 text-[11px] text-t-3 font-semibold tracking-tight">Mois à l&apos;objectif</td>
+                {O.years.map(y => <td key={y.year} className={`px-4 py-2 text-right ${num} text-t-2`}>{y.monthsHit} / {y.activeMonths}</td>)}
+                {yA != null && yB != null && <td />}
+              </tr>
+            </tfoot>
+          </table>
+          </div>
+        </div>
+
+        {/* Graphes : une série par année */}
+        <div className="grid grid-cols-2 gap-3 mb-5 max-lg:grid-cols-1">
+          <div className="bg-bg-3 border border-border rounded-lg p-4 shadow-inset-border" style={{ height: 300 }}>
+            <div className="text-[13px] font-semibold text-t-2 mb-4 tracking-tight">Encaissé par mois, année par année</div>
+            <ResponsiveContainer width="100%" height="85%">
+              <BarChart data={O.bars}>
+                <CartesianGrid stroke={ct.grid} />
+                <XAxis dataKey="name" tick={{ fill: ct.tick, fontSize: 11 }} />
+                <YAxis tick={{ fill: ct.tick, fontSize: 11 }} />
+                <Tooltip contentStyle={tooltipStyle} formatter={v => `${f$(Number(v))} €`} />
+                <Legend wrapperStyle={{ fontSize: 12 }} />
+                {O.yearList.map(y => <Bar key={y} dataKey={String(y)} fill={colorOf(y)} fillOpacity={0.7} radius={4} isAnimationActive={false} />)}
+              </BarChart>
+            </ResponsiveContainer>
+          </div>
+          <div className="bg-bg-3 border border-border rounded-lg p-4 shadow-inset-border" style={{ height: 300 }}>
+            <div className="text-[13px] font-semibold text-t-2 mb-4 tracking-tight">Cumul encaissé sur l&apos;année</div>
+            <ResponsiveContainer width="100%" height="85%">
+              <LineChart data={O.cumul}>
+                <CartesianGrid stroke={ct.grid} />
+                <XAxis dataKey="name" tick={{ fill: ct.tick, fontSize: 11 }} />
+                <YAxis tick={{ fill: ct.tick, fontSize: 11 }} />
+                <Tooltip contentStyle={tooltipStyle} formatter={v => `${f$(Number(v))} €`} />
+                <Legend wrapperStyle={{ fontSize: 12 }} />
+                {O.yearList.map(y => (
+                  <Line key={y} type="monotone" dataKey={String(y)} stroke={colorOf(y)} strokeWidth={2} dot={{ r: 2.5 }} activeDot={{ r: 4 }} isAnimationActive={false} />
+                ))}
+              </LineChart>
+            </ResponsiveContainer>
+          </div>
+        </div>
+
+        {/* Par source */}
+        {O.sources.length > 0 && (
+          <div className="bg-bg-3 border border-border rounded-lg overflow-hidden mb-5 shadow-inset-border">
+            <div className="px-4 py-3 border-b border-border">
+              <span className="text-[13px] font-semibold tracking-tight">🏷️ Par source</span>
+            </div>
+            <div className={scroll}>
+            <table className="w-full border-collapse" style={{ minWidth: 420 + 150 * O.yearList.length }}>
+              <thead>
+                <tr className="bg-bg-2">
+                  <th className={`text-left ${th}`}>Source</th>
+                  {O.yearList.map(y => <th key={y} className={`text-right ${th}`}>{y}</th>)}
+                  <th className={`text-right ${th}`}>Total</th>
+                  <th className={`text-right ${th}`}>% du total</th>
+                </tr>
+              </thead>
+              <tbody>
+                {O.sources.map(sr => (
+                  <tr key={sr.cat} className="border-b border-border last:border-0">
+                    <td className="px-4 py-2.5"><CatPill cat={sr.cat} categories={categories} /></td>
+                    {O.yearList.map(y => (
+                      <td key={y} className="px-4 py-2.5 text-right">
+                        {sr.byYear[y] ? <span className={`${num} text-t-2`}>{f$(sr.byYear[y])} €</span> : <span className="text-t-4">—</span>}
+                      </td>
+                    ))}
+                    <td className={`px-4 py-2.5 text-right ${num} font-semibold text-accent`}>{f$(sr.total)} €</td>
+                    <td className={`px-4 py-2.5 text-right ${num} text-t-2`}>{T.cashed > 0 ? ((sr.total / T.cashed) * 100).toFixed(1) : '0.0'}%</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+            </div>
+          </div>
+        )}
+
+        {/* Par client */}
+        {O.clients.length > 0 && (
+          <div className="bg-bg-3 border border-border rounded-lg overflow-hidden mb-5 shadow-inset-border">
+            <div className="px-4 py-3 border-b border-border flex items-center justify-between gap-3">
+              <span className="text-[13px] font-semibold tracking-tight">👥 Clients — toutes années</span>
+              <span className="text-[10px] text-t-3">
+                {O.clients.length} client{O.clients.length > 1 ? 's' : ''}
+                {O.clients.length > 15 && (
+                  <button type="button" onClick={() => setAllClients(v => !v)} className="ml-3 text-t-1 font-semibold cursor-pointer hover:underline">
+                    {allClients ? 'Voir les 15 premiers' : 'Tout voir'}
+                  </button>
+                )}
+              </span>
+            </div>
+            <div className={scroll}>
+            <table className="w-full border-collapse" style={{ minWidth: 640 + 130 * O.yearList.length }}>
+              <thead>
+                <tr className="bg-bg-2">
+                  <th className={`text-left ${th}`}>Client</th>
+                  <th className={`text-left ${th}`}>Cat. princ.</th>
+                  {O.yearList.map(y => <th key={y} className={`text-right ${th}`}>{y}</th>)}
+                  <th className={`text-right ${th}`}>Total</th>
+                  <th className={`text-right ${th}`}>% du total</th>
+                  <th className={`text-center ${th}`}>Paiements</th>
+                  <th className={`text-right ${th}`}>Premier → dernier</th>
+                </tr>
+              </thead>
+              <tbody>
+                {shownClients.map(c => (
+                  <tr key={c.client} className="border-b border-border last:border-0 hover:bg-white/[.02] transition-colors">
+                    <td className="px-4 py-2.5 text-[13px] font-semibold tracking-tight">{c.client}</td>
+                    <td className="px-4 py-2.5">{c.topCat ? <CatPill cat={c.topCat} categories={categories} /> : <span className="text-t-4 text-[11px]">—</span>}</td>
+                    {O.yearList.map(y => (
+                      <td key={y} className="px-4 py-2.5 text-right">
+                        {c.byYear[y] ? <span className={`${num} text-t-2`}>{f$(c.byYear[y])} €</span> : <span className="text-t-4">—</span>}
+                      </td>
+                    ))}
+                    <td className={`px-4 py-2.5 text-right ${num} font-semibold text-accent`}>{f$(c.total)} €</td>
+                    <td className={`px-4 py-2.5 text-right ${num} text-t-2`}>{c.pct.toFixed(1)}%</td>
+                    <td className="px-4 py-2.5 text-center"><span className={`${num} text-t-2`}>{c.count}</span></td>
+                    <td className="px-4 py-2.5 text-right text-[11px] text-t-3 whitespace-nowrap">
+                      {c.firstDate ? (c.firstDate === c.lastDate ? shortDay(c.firstDate, todayKey) : `${shortDay(c.firstDate, todayKey)} → ${shortDay(c.lastDate, todayKey)}`) : '—'}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+            </div>
+          </div>
+        )}
+      </>
+    );
+  };
+
   // Mobile: dedicated UI shell
   if (isMobile === true) return <MobileRevenus />;
 
@@ -627,8 +961,12 @@ export default function RevenusPage() {
         <div className="flex items-center gap-2">
           {years.length > 1 && (
             <div className="flex bg-bg-3 border border-border rounded-md overflow-hidden p-0.5 gap-0.5" title="Année affichée">
+              {/* Récap = toutes les années ; choisir une année en sort (vers la vue annuelle) */}
+              {R.overall.years.length > 0 && (
+                <button onClick={() => setPage('recap')} title="Toutes les années" className={`px-3 py-1.5 text-xs font-semibold rounded transition-all cursor-pointer ${page === 'recap' ? 'bg-bg-4 text-t-1 shadow-sm' : 'text-t-3 hover:text-t-2'}`}>Récap</button>
+              )}
               {years.map(y => (
-                <button key={y} onClick={() => setYear(y)} className={`px-3 py-1.5 text-xs font-semibold rounded transition-all cursor-pointer ${year === y ? 'bg-bg-4 text-t-1 shadow-sm' : 'text-t-3 hover:text-t-2'}`}>{y}</button>
+                <button key={y} onClick={() => { setYear(y); if (page === 'recap') setPage('global'); }} className={`px-3 py-1.5 text-xs font-semibold rounded transition-all cursor-pointer ${year === y && page !== 'recap' ? 'bg-bg-4 text-t-1 shadow-sm' : 'text-t-3 hover:text-t-2'}`}>{y}</button>
               ))}
             </div>
           )}
@@ -642,7 +980,7 @@ export default function RevenusPage() {
         </div>
       </PageHeader>
 
-      {page === 'tracker' ? renderTracker() : renderGlobal()}
+      {page === 'tracker' ? renderTracker() : page === 'global' ? renderGlobal() : renderRecap()}
 
       {/* Add/Edit Modal */}
       <Modal open={addOpen} onClose={() => setAddOpen(false)} title={editIdx ? 'Modifier un revenu' : 'Ajouter un revenu'}>

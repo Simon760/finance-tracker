@@ -99,6 +99,37 @@ Pourquoi : la table n'avait pas d'année (« l'année en cours » implicite). D�
 les revenus de janvier 2026 auraient été lus comme ceux de janvier 2027, et tout 2026
 serait passé « à venir ».
 
+**Objectif mensuel PAR ANNÉE** : `revObjectif(rev, année)` (lecture) et
+`withRevObjectif(rev, année, valeur)` (écriture), jamais `rev.objectif` en direct.
+`RevenuState.objectifs` (« 2025 » → 5000) porte l'objectif propre à une année ;
+`objectif` reste le défaut des années qui n'en ont pas. Raison : les revenus 2025
+(importés du fichier Excel de l'utilisateur en déc. 2026, avec leur propre objectif)
+étaient comparés à l'objectif de 2026, bien plus élevé. Modifier l'objectif écrit celui de l'année
+AFFICHÉE ; les autres années qui ont des revenus sont d'abord figées à ce qu'elles
+affichaient, et le défaut ne suit que l'année en cours ou une année à venir.
+
+**Une année passée dans la table ne touche pas le tracker** : les clés « OCTOBRE 25 » …
+« DÉCEMBRE 25 » existent, mais les mois tracker d'octobre 2025 → février 2026 restent
+legacy (`m.earn`) — testé. L'OCTOBRE 2025 du tracker (revenu compté depuis l'arrivée à
+Dubaï seulement) diffère donc volontairement de la table (mois entier, plus élevé).
+Confirmé par l'utilisateur : la table porte le vrai revenu du mois, le tracker / la Vue
+Globale / le PNL « depuis que je suis là » gardent leur chiffre. Les entrées 2025 d'avant
+octobre ont `rate: 0` (il n'était pas à Dubaï : pas de taux EUR/AED à retenir).
+
+**Récap toutes années** : `revOverallStats()` (`lib/revenusStats.ts`, testée), exposé par
+`useRevenus().overall` — rien n'est stocké, tout se recalcule à chaque entrée. Desktop :
+bouton « Récap » en tête du sélecteur d'année (`page === 'recap'`) ; mobile : pilule
+« Récap » des vues Année / Récap (`view === 'all'`).
+- Chaque année est calculée par `revAnnualStats` avec SON objectif → mêmes chiffres que
+  sa vue « Année », au centime (testé).
+- L'année en cours est comparée à l'an dernier À LA MÊME DATE (`prev`), une année
+  terminée à l'année entière ; l'écart mois par mois ne porte que sur les mois COMPLETS
+  (le mois en cours face au mois entier de l'an dernier = faux recul).
+- Clients regroupés sans tenir compte de la casse (2025 saisi « Jean Dupont », 2026
+  « JEAN DUPONT »), nom affiché = dernière écriture. La vue Année, elle, reste exacte.
+- Tableaux larges du récap : conteneur `overflow-x-auto w-0 min-w-full`. Sans ça la
+  largeur intrinsèque du tableau élargit `main` (enfant flex) et toute la page défile.
+
 **Période affichée** (sélecteur d'année : en-tête desktop, sheet « Choisir un mois » sur
 mobile ; le formulaire porte Mois + Année) :
 - **Atterrissage** : année et mois CALENDAIRES courants (desktop + mobile), pas le dernier

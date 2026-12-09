@@ -1,12 +1,12 @@
 'use client';
 
 import { useEffect, useMemo, useState } from 'react';
-import { BarChart, Bar, XAxis, Tooltip, ResponsiveContainer, Cell, ReferenceLine } from 'recharts';
+import { BarChart, Bar, XAxis, Tooltip, ResponsiveContainer, Cell, ReferenceLine, LineChart, Line } from 'recharts';
 import { Plus, ChevronDown, ChevronLeft, ChevronRight, BarChart3, CalendarDays, Target, Tags, Check, Trash2, Coins } from 'lucide-react';
 import { useApp } from '@/context/AppProvider';
 import { f$, f0, sameWeekdayDatesInMonth, todayISO } from '@/lib/utils';
 import { useRevenus } from '@/lib/useRevenus';
-import { revAnnualStats } from '@/lib/revenusStats';
+import { revAnnualStats, revYearColor, RevOverallClient } from '@/lib/revenusStats';
 import { MOIS_LIST, REV_COLORS } from '@/lib/constants';
 import { RevenuEntry } from '@/lib/types';
 import { shortDay } from '@/lib/labels';
@@ -22,20 +22,24 @@ const isConfirmed = (e: RevenuEntry) => !e.status || e.status === 'confirmed';
 const TONE = { confirmed: 'text-accent', preview: 'text-info', pending: 'text-warning' } as const;
 
 /**
- * Revenus sur mobile : vue « Mois » (encaissé, objectif, liste) et vue « Année » (stats
- * annuelles, par mois, trimestre, catégorie, client). Toute la logique vient de
- * lib/useRevenus et lib/revenusStats, partagés avec le desktop — ici, uniquement du rendu.
+ * Revenus sur mobile : vue « Mois » (encaissé, objectif, liste), vue « Année » (stats
+ * annuelles, par mois, trimestre, catégorie, client) et vue « Récap » (toutes les années).
+ * Toute la logique vient de lib/useRevenus et lib/revenusStats, partagés avec le desktop
+ * — ici, uniquement du rendu.
  */
 export default function MobileRevenus() {
   const R = useRevenus();
   const { theme } = useApp();
-  const { rev, categories, year, setYear, years, yearRaw, viewMonths, orderedMonths, hasAnyData } = R;
+  const { categories, year, setYear, years, yearRaw, viewMonths, orderedMonths, hasAnyData } = R;
   const tab = R.tab;
-  const [view, setView] = useState<'month' | 'year'>('month');
-  const [sheet, setSheet] = useState<'picker' | 'objectif' | 'cats' | 'clients' | null>(null);
+  const O = R.overall; // récap toutes années
+  const [viewRaw, setView] = useState<'month' | 'year' | 'all'>('month');
+  // Plus rien à récapituler (tout supprimé) : on retombe sur la vue Année
+  const view = viewRaw === 'all' && O.years.length === 0 ? 'year' : viewRaw;
+  const [sheet, setSheet] = useState<'picker' | 'objectif' | 'cats' | 'clients' | 'clientsAll' | null>(null);
   const [editing, setEditing] = useState<{ month: string; idx: number } | null>(null);
   const today = todayISO();
-  const obj = rev.objectif || 5000;
+  const obj = R.objectif; // objectif mensuel de l'ANNÉE affichée
 
   const openAdd = () => { setEditing(null); R.openAdd(); };
   const openEdit = (month: string, idx: number) => { setEditing({ month, idx }); R.openEdit(month, idx); };
@@ -77,6 +81,16 @@ export default function MobileRevenus() {
     </div>
   );
 
+  // Pilules des vues Année et Récap : « Récap » = toutes les années, puis une par année
+  const yearPills = (years.length > 1 || O.years.length > 0) && (
+    <div className="flex gap-2 mt-3.5 max-w-full overflow-x-auto m-noscroll px-4">
+      {O.years.length > 0 && <MPill active={view === 'all'} onClick={() => setView('all')}>Récap</MPill>}
+      {years.map(y => <MPill key={y} active={view === 'year' && year === y} onClick={() => { setYear(y); setView('year'); }}>{y}</MPill>)}
+    </div>
+  );
+  const signed0 = (v: number) => `${v >= 0 ? '+' : ''}${f0(v)}`;
+  const toneOf = (v: number) => (v >= 0 ? 'text-accent' : 'text-danger');
+
   const hero = (label: string, value: number, target: number) => {
     const pct = target > 0 ? value / target : 0;
     return (
@@ -96,8 +110,8 @@ export default function MobileRevenus() {
     <>
       <RevenuSheet R={R} editing={editing} />
       <AmountSheet
-        open={sheet === 'objectif'} onClose={() => setSheet(null)} title="Objectif mensuel" subtitle="Encaissé visé chaque mois"
-        initial={rev.objectif || 0} currencies={['EUR']} hint={v => `Soit ${f0(v * 12)} € sur l’année`} onSave={v => R.updateObjectif(v)}
+        open={sheet === 'objectif'} onClose={() => setSheet(null)} title={`Objectif mensuel ${year}`} subtitle="Encaissé visé chaque mois"
+        initial={obj} currencies={['EUR']} hint={v => `Soit ${f0(v * 12)} € sur l’année`} onSave={v => R.updateObjectif(v)}
       />
       <BottomSheet open={sheet === 'cats'} onClose={() => setSheet(null)} title="Catégories" footer={<MButton variant="ghost" onClick={() => R.addCategory()}><Plus size={17} />Ajouter une catégorie</MButton>}>
         <MCard surface="sheet">
@@ -141,6 +155,9 @@ export default function MobileRevenus() {
       </BottomSheet>
       <BottomSheet open={sheet === 'clients'} onClose={() => setSheet(null)} title="Clients" subtitle={`${year} · revenus confirmés`} fullHeight>
         <MCard surface="sheet">{A.clientStats.map((c, k) => <ClientRow key={c.client} c={c} k={k} today={today} />)}</MCard>
+      </BottomSheet>
+      <BottomSheet open={sheet === 'clientsAll'} onClose={() => setSheet(null)} title="Clients" subtitle="Toutes années · revenus confirmés" fullHeight>
+        <MCard surface="sheet">{O.clients.map((c, k) => <OverallClientRow key={c.client} c={c} k={k} today={today} />)}</MCard>
       </BottomSheet>
     </>
   );
@@ -231,15 +248,11 @@ export default function MobileRevenus() {
             })}
           </MCard>
         </>
-      ) : (
+      ) : view === 'year' ? (
         <>
           <div className="flex flex-col items-center pt-3 pb-5">
             {hero(`Encaissé en ${year}`, A.yearCashed, A.yearObj)}
-            {years.length > 1 && (
-              <div className="flex gap-2 mt-3.5">
-                {years.map(y => <MPill key={y} active={year === y} onClick={() => setYear(y)}>{y}</MPill>)}
-              </div>
-            )}
+            {yearPills}
           </div>
           {actions}
 
@@ -334,8 +347,163 @@ export default function MobileRevenus() {
             </>
           )}
         </>
-      )}
+      ) : (() => {
+        // ─── Récap : toutes les années (lib/revenusStats : revOverallStats) ───
+        const T = O.total;
+        const last = O.years[O.years.length - 1];
+        const [yA, yB] = O.cmp;
+        return (
+          <>
+            <div className="flex flex-col items-center pt-3 pb-5">
+              <span className="text-[13px] text-t-3">{T.since ? `Encaissé depuis ${T.since.name.toLowerCase()} ${T.since.year}` : 'Encaissé'}</span>
+              <span className="flex items-baseline gap-1.5 mt-1">
+                <span className="text-[36px] leading-none hero-num mono-value text-t-1">{f$(T.cashed)}</span>
+                <span className="text-[16px] text-t-3 font-medium">€</span>
+              </span>
+              <span className="text-[13px] text-t-3 mt-1.5 mono-value m-sub">{f0(T.avg)} € par mois en moyenne · {T.activeMonths} mois</span>
+              {yearPills}
+            </div>
+            {actions}
+
+            <MCard className="mb-4">
+              {last.vsPrev != null && last.prev != null && (
+                <>
+                  <MRow
+                    className="!min-h-[50px]"
+                    title={<span className="text-[14px] font-normal text-t-2">{last.year} vs {last.year - 1}</span>}
+                    sub={<span className="mono-value">{last.current ? 'À la même date : ' : ''}{f0(last.prev)} € en {last.year - 1}</span>}
+                    right={<span className={`mono-value ${toneOf(last.vsPrev)}`}>{signed0(last.vsPrev)} €</span>}
+                    rightSub={last.vsPrevPct != null ? <span className="mono-value">{signed0(last.vsPrevPct)} %</span> : undefined}
+                  />
+                  <MDivider />
+                </>
+              )}
+              {T.best && (
+                <>
+                  <MRow
+                    className="!min-h-[50px]"
+                    title={<span className="text-[14px] font-normal text-t-2">Meilleur mois</span>}
+                    sub={`${cap(T.best.name)} ${T.best.year}`}
+                    right={<span className="mono-value">{f$(T.best.cashed)} €</span>}
+                  />
+                  <MDivider />
+                </>
+              )}
+              <MRow className="!min-h-[48px]" title={<span className="text-[14px] font-normal text-t-2">Contracté</span>} right={<span className="mono-value">{f$(T.contracted)} €</span>} />
+            </MCard>
+
+            <MLabel
+              right={
+                <span className="flex items-center gap-3 text-[12px] text-t-3">
+                  {O.yearList.map(y => (
+                    <span key={y} className="flex items-center gap-1.5"><span className="w-2 h-2 rounded-full" style={{ background: revYearColor(O.yearList, y) }} />{y}</span>
+                  ))}
+                </span>
+              }
+            >
+              Cumul sur l’année
+            </MLabel>
+            <MCard className="mb-4 px-2 pt-3 pb-1">
+              <ResponsiveContainer width="100%" height={150}>
+                <LineChart data={O.cumul} margin={{ left: 8, right: 8, top: 6, bottom: 0 }}>
+                  <XAxis dataKey="name" tick={{ fill: ct.tick, fontSize: 10 }} axisLine={false} tickLine={false} interval={0} tickFormatter={(v: string) => v.charAt(0)} />
+                  <Tooltip formatter={v => `${f$(Number(v))} €`} contentStyle={chartTooltipStyle(theme)} />
+                  {O.yearList.map(y => (
+                    <Line key={y} type="monotone" dataKey={String(y)} stroke={revYearColor(O.yearList, y)} strokeWidth={2} dot={false} isAnimationActive={false} />
+                  ))}
+                </LineChart>
+              </ResponsiveContainer>
+            </MCard>
+
+            <MLabel>Par année</MLabel>
+            <MCard className="mb-4">
+              {O.years.map((y, k) => (
+                <div key={y.year}>
+                  {k > 0 && <MDivider />}
+                  <MRow
+                    icon={<span className="w-2.5 h-2.5 rounded-full shrink-0 mx-1" style={{ background: revYearColor(O.yearList, y.year) }} />}
+                    title={String(y.year)}
+                    badge={y.current ? <MBadge tone="info">En cours</MBadge> : undefined}
+                    sub={<span className="mono-value">{Math.round(y.pct)} % de l’objectif</span>}
+                    right={<span className="mono-value">{f$(y.cashed)} €</span>}
+                    rightSub={y.vsPrev != null ? <span className={`mono-value ${toneOf(y.vsPrev)}`}>{signed0(y.vsPrev)}</span> : undefined}
+                    onClick={() => { setYear(y.year); setView('year'); window.scrollTo(0, 0); }}
+                  />
+                </div>
+              ))}
+            </MCard>
+
+            <MLabel right={yA != null && yB != null ? <span className="text-[12px] text-t-4">{yB} comparé à {yA}</span> : undefined}>Mois par mois</MLabel>
+            <MCard className="mb-4">
+              {O.matrix.map((m, k) => {
+                const b = yB != null ? m.cells[yB] : null;
+                const a = yA != null ? m.cells[yA] : null;
+                const shown = !!b && b.hasData && !b.future;
+                const target = b?.hasData ? yB : a?.hasData ? yA : null;
+                return (
+                  <div key={m.name}>
+                    {k > 0 && <MDivider />}
+                    <MRow
+                      className="!min-h-[50px]"
+                      title={cap(m.name)}
+                      badge={b?.hasData && b.partial ? <MBadge tone="info">En cours</MBadge> : b?.hasData && b.future ? <MBadge tone="info">À venir</MBadge> : undefined}
+                      sub={a ? <span className="mono-value">{yA} : {a.hasData ? `${f0(a.cashed)} €` : '—'}</span> : undefined}
+                      right={<span className={`mono-value ${shown ? '' : 'text-t-4'}`}>{shown ? `${f$(b.cashed)} €` : '—'}</span>}
+                      rightSub={m.delta != null ? <span className={`mono-value ${toneOf(m.delta)}`}>{signed0(m.delta)}</span> : undefined}
+                      onClick={target != null ? () => { setYear(target); R.setTab(m.name); setView('month'); window.scrollTo(0, 0); } : undefined}
+                    />
+                  </div>
+                );
+              })}
+            </MCard>
+
+            {O.sources.length > 0 && (
+              <>
+                <MLabel>Par catégorie</MLabel>
+                <MCard className="mb-4">
+                  {O.sources.map((sr, k) => (
+                    <div key={sr.cat}>
+                      {k > 0 && <MDivider />}
+                      <MRow
+                        className="!min-h-[50px]"
+                        icon={<span className="w-2.5 h-2.5 rounded-full shrink-0 mx-1" style={{ background: catColor(sr.cat) }} />}
+                        title={sr.cat}
+                        right={<span className="mono-value">{f$(sr.total)} €</span>}
+                        rightSub={<span className="mono-value">{T.cashed > 0 ? Math.round((sr.total / T.cashed) * 100) : 0} %</span>}
+                      />
+                    </div>
+                  ))}
+                </MCard>
+              </>
+            )}
+
+            {O.clients.length > 0 && (
+              <>
+                <MLabel right={O.clients.length > 5 ? <button type="button" onClick={() => setSheet('clientsAll')} className="text-[13px] text-t-1 font-medium h-10 -my-1.5 px-2 -mr-2">Tout voir</button> : undefined}>Clients</MLabel>
+                <MCard className="mb-2">{O.clients.slice(0, 5).map((c, k) => <OverallClientRow key={c.client} c={c} k={k} today={today} />)}</MCard>
+              </>
+            )}
+          </>
+        );
+      })()}
       {sheets}
+    </div>
+  );
+}
+
+/** Client sur toutes les années (vue Récap). */
+function OverallClientRow({ c, k, today }: { c: RevOverallClient; k: number; today: string }) {
+  const nYears = Object.keys(c.byYear).length;
+  return (
+    <div>
+      {k > 0 && <MDivider />}
+      <MRow
+        icon={<MIcon>{c.client.charAt(0).toUpperCase()}</MIcon>}
+        title={c.client}
+        sub={`${c.count} paiement${c.count > 1 ? 's' : ''}${nYears > 1 ? ` · ${nYears} années` : ''}${c.lastDate ? ` · dernier ${shortDay(c.lastDate, today)}` : ''}`}
+        right={<span className="mono-value">{f$(c.total)} €</span>}
+        rightSub={<span className="mono-value">{Math.round(c.pct)} %</span>}
+      />
     </div>
   );
 }

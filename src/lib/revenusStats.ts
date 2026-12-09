@@ -1,5 +1,7 @@
-import { MOIS_LIST } from './constants';
+import { MOIS_LIST, REV_YEAR_COLORS } from './constants';
 import { RevenuEntry } from './types';
+import { isFutureRevMonth, revKeyPeriod, revYearView } from './revenus';
+import { shortMonth } from './utils';
 
 export interface RevClientStat {
   client: string;
@@ -146,5 +148,230 @@ export function revAnnualStats(
   return {
     yearObj, yearContracted, yearCashed, monthData, futureWithData, yearPct, activeMonths, avg, yearPL,
     srcEntries, evoData, qData, qObj, clientStats, topClient,
+  };
+}
+
+// ─────────────────────────── Récap toutes années ───────────────────────────
+
+export interface RevYearRecap {
+  year: number;
+  /** Objectif mensuel de CETTE année (cf. revObjectif). */
+  obj: number;
+  yearObj: number;
+  cashed: number;
+  contracted: number;
+  pct: number;
+  /** Encaissé − objectif annuel. */
+  delta: number;
+  activeMonths: number;
+  avg: number;
+  best: { name: string; cashed: number } | null;
+  /** Mois où l'objectif mensuel est atteint. */
+  monthsHit: number;
+  /** Nombre d'encaissements comptés. */
+  count: number;
+  clients: number;
+  /** Année en cours : arrêtée à aujourd'hui. */
+  current: boolean;
+  /**
+   * Encaissé de l'année PRÉCÉDENTE sur la même période — année entière pour une année
+   * terminée, jusqu'au même jour pour l'année en cours (sinon on comparerait 11 mois et
+   * demi à 12). null si l'année précédente n'a pas de revenus.
+   */
+  prev: number | null;
+  vsPrev: number | null;
+  vsPrevPct: number | null;
+}
+
+export interface RevOverallClient {
+  client: string;
+  total: number;
+  count: number;
+  byYear: Record<number, number>;
+  firstDate: string;
+  lastDate: string;
+  topCat: string;
+  pct: number;
+}
+
+/** Couleur de série d'une année : la plus récente en vert, les précédentes en remontant. */
+export function revYearColor(yearList: number[], year: number): string {
+  const back = yearList.length - 1 - yearList.indexOf(year);
+  return REV_YEAR_COLORS[Math.max(0, back) % REV_YEAR_COLORS.length];
+}
+
+/** Clé de regroupement d'un client entre années : sans casse ni espaces multiples. */
+const clientKey = (name: string) => name.trim().replace(/\s+/g, ' ').toLowerCase();
+
+/**
+ * Récap de TOUTES les années de la table Revenus — partagé desktop / mobile. Chaque
+ * année est calculée par `revAnnualStats` : ses chiffres sont donc exactement ceux de sa
+ * vue « Année » (confirmés seulement, mois pas commencés exclus, arrêté à aujourd'hui).
+ * Rien n'est stocké : tout se recalcule à chaque entrée ajoutée, modifiée ou confirmée.
+ *
+ * `months` = la table entière (déjà au taux du jour pour les non confirmées),
+ * `objOf(année)` = objectif mensuel de l'année, `todayKey` = aujourd'hui (YYYY-MM-DD).
+ */
+export function revOverallStats(
+  months: Record<string, RevenuEntry[]> | undefined,
+  objOf: (year: number) => number,
+  todayKey: string,
+) {
+  const now = new Date(`${todayKey}T12:00:00`);
+  const curYear = now.getFullYear();
+  const curIdx = now.getMonth();
+  const names = MOIS_LIST as readonly string[];
+
+  // Années qui ont des revenus, jusqu'à l'année en cours (une année à venir ne contient
+  // que des prévisions : rien à récapituler).
+  const set = new Set<number>();
+  Object.entries(months || {}).forEach(([k, es]) => {
+    const p = revKeyPeriod(k);
+    if (p && (es || []).length > 0 && p.year <= curYear) set.add(p.year);
+  });
+  const yearList = Array.from(set).sort((a, b) => a - b);
+  const per = yearList.map(y => {
+    const view = revYearView(months, y);
+    const isFuture = (n: string) => isFutureRevMonth(n, y, now);
+    return { y, view, isFuture, A: revAnnualStats(view, isFuture, objOf(y), todayKey) };
+  });
+
+  /** Encaissé confirmé d'une année jusqu'au jour `mmdd` du mois `lastIdx` inclus. */
+  const cashedUntil = (view: Record<string, RevenuEntry[]>, lastIdx: number, mmdd: string) => {
+    let s = 0;
+    names.forEach((name, idx) => {
+      if (idx > lastIdx) return;
+      (view[name] || []).forEach(e => {
+        if (e.status && e.status !== 'confirmed') return;
+        if (idx === lastIdx && e.date && e.date.slice(5) > mmdd) return;
+        s += e.cashed || 0;
+      });
+    });
+    return s;
+  };
+
+  const years: RevYearRecap[] = per.map(({ y, A }, i) => {
+    const started = A.monthData.filter(m => m.hasData && !m.future);
+    const best = started.reduce<{ name: string; cashed: number } | null>(
+      (b, m) => (!b || m.cashed > b.cashed ? { name: m.name, cashed: m.cashed } : b), null);
+    const before = i > 0 && per[i - 1].y === y - 1 ? per[i - 1] : null;
+    const prev = !before ? null
+      : y === curYear ? cashedUntil(before.view, curIdx, todayKey.slice(5))
+      : before.A.yearCashed;
+    return {
+      year: y, obj: objOf(y), yearObj: A.yearObj, cashed: A.yearCashed, contracted: A.yearContracted,
+      pct: A.yearPct, delta: A.yearPL, activeMonths: A.activeMonths, avg: A.avg, best,
+      monthsHit: started.filter(m => m.pct >= 100).length,
+      count: A.clientStats.reduce((s, c) => s + c.count, 0),
+      clients: A.clientStats.length,
+      current: y === curYear,
+      prev,
+      vsPrev: prev == null ? null : A.yearCashed - prev,
+      vsPrevPct: prev == null || prev <= 0 ? null : ((A.yearCashed - prev) / prev) * 100,
+    };
+  });
+
+  // Les deux années les plus récentes : celles que compare le tableau mois par mois.
+  const cmp: [number | null, number | null] = [
+    yearList.length > 1 ? yearList[yearList.length - 2] : null,
+    yearList.length > 0 ? yearList[yearList.length - 1] : null,
+  ];
+
+  const matrix = names.map((name, idx) => {
+    const cells: Record<number, { cashed: number; hasData: boolean; future: boolean; partial: boolean }> = {};
+    per.forEach(({ y, A }) => {
+      const m = A.monthData[idx];
+      cells[y] = { cashed: m.cashed, hasData: m.hasData, future: m.future, partial: y === curYear && idx === curIdx };
+    });
+    // Écart entre les deux dernières années, mois COMPLETS uniquement : le mois en cours
+    // comparé au mois entier de l'an dernier donnerait un faux recul.
+    const a = cmp[0] != null ? cells[cmp[0]] : null;
+    const b = cmp[1] != null ? cells[cmp[1]] : null;
+    const delta = a && b && a.hasData && b.hasData && !b.future && !b.partial ? b.cashed - a.cashed : null;
+    return { name, cells, delta };
+  });
+
+  // Graphes : une série par année (clé = l'année). Un mois pas commencé n'a pas de point.
+  const bars = names.map((name, idx) => {
+    const row: Record<string, number | string | null> = { name: shortMonth(name) };
+    per.forEach(({ y, A }) => { row[String(y)] = A.monthData[idx].future ? null : A.monthData[idx].cashed; });
+    return row;
+  });
+  const running: Record<number, number> = {};
+  const cumul = names.map((name, idx) => {
+    const row: Record<string, number | string | null> = { name: shortMonth(name) };
+    per.forEach(({ y, A }) => {
+      const m = A.monthData[idx];
+      if (m.future) { row[String(y)] = null; return; }
+      running[y] = (running[y] || 0) + m.cashed;
+      row[String(y)] = running[y];
+    });
+    return row;
+  });
+
+  // Totaux toutes années
+  const cashed = years.reduce((s, y) => s + y.cashed, 0);
+  const contracted = years.reduce((s, y) => s + y.contracted, 0);
+  const activeMonths = years.reduce((s, y) => s + y.activeMonths, 0);
+  let best: { name: string; year: number; cashed: number } | null = null;
+  let since: { name: string; year: number } | null = null;
+  per.forEach(({ y, A }) => A.monthData.forEach(m => {
+    if (!m.hasData || m.future) return;
+    if (!since) since = { name: m.name, year: y };
+    if (!best || m.cashed > best.cashed) best = { name: m.name, year: y, cashed: m.cashed };
+  }));
+
+  // Par catégorie, toutes années
+  const srcMap = new Map<string, { total: number; byYear: Record<number, number> }>();
+  per.forEach(({ y, A }) => A.srcEntries.forEach(([cat, v]) => {
+    const cur = srcMap.get(cat) || { total: 0, byYear: {} };
+    cur.total += v;
+    cur.byYear[y] = (cur.byYear[y] || 0) + v;
+    srcMap.set(cat, cur);
+  }));
+  const sources = Array.from(srcMap.entries()).map(([cat, v]) => ({ cat, ...v })).sort((a, b) => b.total - a.total);
+
+  // Par client, toutes années — regroupés sans tenir compte de la casse (« Jean Dupont »
+  // saisi une année, « JEAN DUPONT » la suivante = le même client), nom affiché = sa
+  // dernière écriture. Mêmes entrées comptées que les totaux ci-dessus.
+  const cMap = new Map<string, {
+    name: string; total: number; count: number; byYear: Record<number, number>;
+    firstDate: string; lastDate: string; cats: Record<string, number>;
+  }>();
+  per.forEach(({ y, view, isFuture }) => names.forEach(name => {
+    if (isFuture(name)) return;
+    (view[name] || []).forEach(e => {
+      if (e.status && e.status !== 'confirmed') return;
+      if (e.date && e.date > todayKey) return;
+      const label = (e.client || '').trim() || 'Sans nom';
+      const key = clientKey(label);
+      let c = cMap.get(key);
+      if (!c) { c = { name: label, total: 0, count: 0, byYear: {}, firstDate: '', lastDate: '', cats: {} }; cMap.set(key, c); }
+      c.total += e.cashed || 0;
+      c.count += 1;
+      c.byYear[y] = (c.byYear[y] || 0) + (e.cashed || 0);
+      if (e.date && (!c.firstDate || e.date < c.firstDate)) c.firstDate = e.date;
+      if (e.date && e.date >= c.lastDate) { c.lastDate = e.date; c.name = label; }
+      const cat = e.cat || 'Autre';
+      c.cats[cat] = (c.cats[cat] || 0) + (e.cashed || 0);
+    });
+  }));
+  const clients: RevOverallClient[] = Array.from(cMap.values()).map(c => ({
+    client: c.name, total: c.total, count: c.count, byYear: c.byYear,
+    firstDate: c.firstDate, lastDate: c.lastDate,
+    topCat: Object.entries(c.cats).sort((a, b) => b[1] - a[1])[0]?.[0] || '',
+    pct: cashed > 0 ? (c.total / cashed) * 100 : 0,
+  })).sort((a, b) => b.total - a.total);
+
+  return {
+    yearList, years, cmp, matrix, bars, cumul, sources, clients,
+    total: {
+      cashed, contracted, activeMonths,
+      avg: activeMonths > 0 ? cashed / activeMonths : 0,
+      best: best as { name: string; year: number; cashed: number } | null,
+      since: since as { name: string; year: number } | null,
+      count: years.reduce((s, y) => s + y.count, 0),
+      clients: clients.length,
+    },
   };
 }

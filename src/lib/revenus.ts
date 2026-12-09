@@ -1,4 +1,4 @@
-import { Month, RevenuEntry } from './types';
+import { Month, RevenuEntry, RevenuState } from './types';
 import { MOIS_LIST, monthIndexOf, monthYearSuffix, isLegacyEarnMonth } from './constants';
 
 /**
@@ -86,6 +86,33 @@ export function revYears(months: Record<string, RevenuEntry[]> | undefined, now:
     if (p && (es || []).length > 0) years.add(p.year);
   });
   return Array.from(years).sort((a, b) => a - b);
+}
+
+/**
+ * Objectif mensuel d'une ANNÉE : celui fixé pour cette année (`objectifs`), à défaut
+ * l'objectif par défaut (`objectif`). Avant, un seul objectif valait pour toutes les
+ * années : les revenus 2025 étaient comparés à l'objectif de 2026, bien plus élevé.
+ */
+export function revObjectif(rev: Pick<RevenuState, 'objectif' | 'objectifs'> | undefined, year: number): number {
+  const own = rev?.objectifs?.[String(year)];
+  return own != null && own >= 0 ? own : (rev?.objectif || 5000);
+}
+
+/**
+ * Fixe l'objectif mensuel de l'année `year` sans toucher à celui des autres années :
+ * celles qui ont des revenus et pas encore d'objectif propre sont d'abord figées à la
+ * valeur qu'elles affichaient. L'objectif par défaut ne suit que l'année en cours ou une
+ * année à venir — corriger l'objectif d'une année passée ne change rien pour la suite.
+ */
+export function withRevObjectif(rev: RevenuState, year: number, val: number, now: Date = new Date()): RevenuState {
+  const base = rev.objectif || 5000;
+  const objectifs: Record<string, number> = { ...(rev.objectifs || {}) };
+  Object.entries(rev.months || {}).forEach(([k, es]) => {
+    const p = revKeyPeriod(k);
+    if (p && (es || []).length > 0 && p.year !== year && objectifs[String(p.year)] == null) objectifs[String(p.year)] = base;
+  });
+  objectifs[String(year)] = val;
+  return { ...rev, objectifs, objectif: year >= now.getFullYear() ? val : rev.objectif };
 }
 
 /**

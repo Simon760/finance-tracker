@@ -28,6 +28,12 @@ export const PIE_COLORS = [
   '#14b8a6', '#f43f5e', '#0ea5e9',
 ];
 
+/**
+ * Couleurs des séries « une par année » (récap Revenus) : la 1re = l'année la plus
+ * récente, puis en remontant. Palette de série, lisible sur les deux fonds.
+ */
+export const REV_YEAR_COLORS = ['#10b981', '#3b82f6', '#8b5cf6', '#f59e0b', '#ec4899'];
+
 export const REV_COLORS = [
   '#3b82f6', '#10b981', '#f59e0b', '#8b5cf6', '#ec4899',
   '#06b6d4', '#f97316', '#ef4444', '#84cc16', '#6366f1',
