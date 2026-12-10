@@ -327,6 +327,15 @@ mémorisé (état local de la page).
   MOIS, pas au taux du jour comme dans le tracker (aligné, lui, sur `_old`) — sinon le passé
   de la courbe bougerait avec l'EUR/AED. Mois legacy exclus (revenus non datés) → la courbe
   commence en mars 2026.
+- **Contre-valeur en euros d'un solde DATÉ** (plus haut, plus bas, « Solde à une date ») :
+  deux lignes, « ce jour-là » et « aujourd'hui » (taux actuel) — demandé par l'utilisateur.
+  Le taux d'une date vient de `rateHistory()` / `rateOn()` (`lib/rateHistory.ts`, testée) :
+  l'app ne garde aucun historique des cours, mais chaque transaction porte le taux du jour
+  de sa saisie et chaque revenu confirmé celui de son encaissement ; taux du jour = médiane
+  de ses opérations, sinon le jour connu le plus proche (10 jours max, au-delà rien n'est
+  affiché). **Jamais `Month.rate`** pour dater un taux : d'octobre 2025 à mars 2026 tous
+  les mois portent la même valeur par défaut. Un solde d'aujourd'hui n'a que la ligne au
+  taux actuel.
 - **`lib/insights.ts`** (carte `<HealthCard>`) : taux d'épargne, mois d'autonomie (solde ÷
   dépense moyenne des 3 derniers mois, sans revenu), année N vs N−1 par mois calendaire.
   Toujours sur les mois TERMINÉS : le mois en cours est partiel (`lastCompleted`).

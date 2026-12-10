@@ -3,9 +3,10 @@
 import { useMemo, useState } from 'react';
 import { AreaChart, Area, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer, ReferenceDot } from 'recharts';
 import { useApp } from '@/context/AppProvider';
-import { dailyBalance, balanceExtremes, balanceAt } from '@/lib/balanceHistory';
+import { dailyBalance, balanceExtremes, balanceAt, BalancePoint } from '@/lib/balanceHistory';
+import { rateHistory, rateOn } from '@/lib/rateHistory';
 import { chartTheme, chartTooltipStyle } from '@/lib/chartTheme';
-import { f$, f0 } from '@/lib/utils';
+import { f$, f0, todayISO } from '@/lib/utils';
 import { useIsMobile } from '@/lib/useIsMobile';
 import { MCard, MDivider, MField, MLabel, MRow, MSeg } from '@/components/mobile/ui';
 
@@ -18,11 +19,17 @@ const RANGES: { id: Range; label: string; days: number }[] = [
 
 /** 2026-05-15 → 15/05/2026 */
 const frDate = (d: string) => (d && d.length >= 10 ? `${d.slice(8, 10)}/${d.slice(5, 7)}/${d.slice(0, 4)}` : '—');
+/** 4.289809 → 4,2898 */
+const frRate = (r: number) => r.toFixed(4).replace('.', ',');
 
 /**
  * Solde du compte jour par jour (cf. lib/balanceHistory) : courbe, plus haut / plus bas
  * avec leur date, et solde à une date choisie. Composant unique, responsive — le
  * Dashboard s'affiche avec la même UI sur desktop et mobile.
+ *
+ * Un solde DATÉ (plus haut, plus bas, date choisie) a deux contre-valeurs en euros : au
+ * taux relevé ce jour-là (cf. lib/rateHistory) et au taux actuel — le même montant en
+ * devise locale ne vaut pas la même chose en euros selon le jour où on le regarde.
  */
 export default function BalanceCard() {
   const { state, liveRate, theme, activeSpace } = useApp();
@@ -36,6 +43,7 @@ export default function BalanceCard() {
     () => dailyBalance(state.months, state.postes, state.revenus?.months, state.rate || liveRate),
     [state.months, state.postes, state.revenus, state.rate, liveRate],
   );
+  const rates = useMemo(() => rateHistory(state.months, state.revenus?.months), [state.months, state.revenus]);
   const all = hist.points;
   if (all.length === 0) return null;
 
@@ -54,17 +62,40 @@ export default function BalanceCard() {
   for (let v = yMin; v <= yMax; v += tickStep) yTicks.push(v);
   const picked = pick ? balanceAt(all, pick) : null;
 
-  const Tile = ({ label, value, sub, cls = 'text-t-1' }: { label: string; value: string; sub?: string; cls?: string }) => (
+  // Contre-valeur en euros d'un solde daté : au taux relevé ce jour-là, et au taux actuel.
+  // Pour un solde d'aujourd'hui, le taux actuel suffit (les deux lignes diraient pareil).
+  const today = todayISO();
+  const eurOf = (p: BalancePoint | null) => {
+    if (!p) return null;
+    const r = p.date < today ? rateOn(rates, p.date) : null;
+    return {
+      then: r ? { eur: p.balance / r.rate, title: `Taux du ${frDate(r.date)} : ${frRate(r.rate)}${r.date === p.date ? '' : ` (pas d’opération le ${frDate(p.date)})`} — relevé sur tes opérations` } : null,
+      now: liveRate > 0 ? { eur: p.balance / liveRate, title: `Taux actuel : ${frRate(liveRate)}` } : null,
+    };
+  };
+  const highEur = eurOf(high);
+  const lowEur = eurOf(low);
+  const pickedEur = pick && picked !== null ? eurOf({ date: pick, balance: picked }) : null;
+
+  const Tile = ({ label, value, sub, eur, cls = 'text-t-1' }: { label: string; value: string; sub?: React.ReactNode; eur?: ReturnType<typeof eurOf>; cls?: string }) => (
     <div className="bg-bg-2 border border-border rounded-md px-3 py-2.5 min-w-0">
       <div className="text-[9px] text-t-3 uppercase tracking-[0.12em] font-semibold truncate">{label}</div>
       <div className={`text-[16px] mono-value mt-1 leading-none truncate ${cls}`}>{value}</div>
       {sub && <div className="text-[10px] text-t-4 mt-1 truncate">{sub}</div>}
+      {eur?.then && <div className="text-[10px] text-t-3 mt-1 truncate" title={eur.then.title}>≈ <span className="mono-value">{f$(eur.then.eur)} €</span> ce jour-là</div>}
+      {eur?.now && <div className="text-[10px] text-t-3 mt-0.5 truncate" title={eur.now.title}>≈ <span className="mono-value">{f$(eur.now.eur)} €</span> aujourd’hui</div>}
     </div>
   );
 
   // UI mobile : courbe compacte puis les repères en lignes fines
   if (isMobile === true) {
     const soft = (t: string) => <span className="text-[14px] font-normal text-t-2">{t}</span>;
+    const eurSub = (e: ReturnType<typeof eurOf>) => (e && (e.then || e.now) ? (
+      <>
+        {e.then && <span className="block whitespace-nowrap">≈ <span className="mono-value">{f0(e.then.eur)} €</span> ce jour-là</span>}
+        {e.now && <span className="block whitespace-nowrap">≈ <span className="mono-value">{f0(e.now.eur)} €</span> aujourd’hui</span>}
+      </>
+    ) : undefined);
     return (
       <>
         <MLabel right={<MSeg surface="page" value={range} options={RANGES.map(r => [r.id, r.label] as const)} onChange={setRange} />}>Solde du compte</MLabel>
@@ -89,9 +120,9 @@ export default function BalanceCard() {
           </div>
           <MRow className="!min-h-[50px]" title={soft('Solde actuel')} right={<span className="mono-value">{f0(last.balance)} {cur}</span>} rightSub={liveRate > 0 ? <span className="mono-value">≈ {f$(last.balance / liveRate)} €</span> : undefined} />
           <MDivider />
-          <MRow className="!min-h-[50px]" title={soft('Plus haut')} sub={high ? `le ${frDate(high.date)}` : undefined} right={<span className="mono-value text-accent">{high ? `${f0(high.balance)} ${cur}` : '—'}</span>} />
+          <MRow className="!min-h-[50px]" title={soft('Plus haut')} sub={high ? `le ${frDate(high.date)}` : undefined} right={<span className="mono-value text-accent">{high ? `${f0(high.balance)} ${cur}` : '—'}</span>} rightSub={eurSub(highEur)} />
           <MDivider />
-          <MRow className="!min-h-[50px]" title={soft('Plus bas')} sub={low ? `le ${frDate(low.date)}` : undefined} right={<span className="mono-value text-warning">{low ? `${f0(low.balance)} ${cur}` : '—'}</span>} />
+          <MRow className="!min-h-[50px]" title={soft('Plus bas')} sub={low ? `le ${frDate(low.date)}` : undefined} right={<span className="mono-value text-warning">{low ? `${f0(low.balance)} ${cur}` : '—'}</span>} rightSub={eurSub(lowEur)} />
           <MDivider />
           <MRow className="!min-h-[50px]" title={soft('Solde moyen')} sub={`sur ${pts.length} jours`} right={<span className="mono-value">{f0(avg)} {cur}</span>} />
           <MDivider />
@@ -102,7 +133,7 @@ export default function BalanceCard() {
             <div className="px-4 pb-3 -mt-1 text-[13px] text-t-3 text-right">
               {picked === null
                 ? `Pas de donnée (suivi du ${frDate(all[0].date)} au ${frDate(last.date)})`
-                : <>au soir : <span className="mono-value text-t-1">{f0(picked)} {cur}</span>{liveRate > 0 && <> · ≈ <span className="mono-value">{f$(picked / liveRate)} €</span></>}</>}
+                : <>au soir : <span className="mono-value text-t-1">{f0(picked)} {cur}</span><span className="m-sub block">{eurSub(pickedEur)}</span></>}
             </div>
           )}
         </MCard>
@@ -127,9 +158,9 @@ export default function BalanceCard() {
       </div>
 
       <div className="grid grid-cols-4 gap-2.5 mb-4 max-md:grid-cols-2">
-        <Tile label="Solde actuel" value={`${f0(last.balance)} ${cur}`} sub={liveRate > 0 ? `≈ ${f$(last.balance / liveRate)} €` : undefined} />
-        <Tile label="Plus haut" value={high ? `${f0(high.balance)} ${cur}` : '—'} sub={high ? `le ${frDate(high.date)}` : undefined} cls="text-accent" />
-        <Tile label="Plus bas" value={low ? `${f0(low.balance)} ${cur}` : '—'} sub={low ? `le ${frDate(low.date)}` : undefined} cls="text-warning" />
+        <Tile label="Solde actuel" value={`${f0(last.balance)} ${cur}`} sub={liveRate > 0 ? <span className="text-t-3">≈ <span className="mono-value">{f$(last.balance / liveRate)} €</span></span> : undefined} />
+        <Tile label="Plus haut" value={high ? `${f0(high.balance)} ${cur}` : '—'} sub={high ? `le ${frDate(high.date)}` : undefined} eur={highEur} cls="text-accent" />
+        <Tile label="Plus bas" value={low ? `${f0(low.balance)} ${cur}` : '—'} sub={low ? `le ${frDate(low.date)}` : undefined} eur={lowEur} cls="text-warning" />
         <Tile label="Solde moyen" value={`${f0(avg)} ${cur}`} sub={`sur ${pts.length} jours`} />
       </div>
 
@@ -163,7 +194,13 @@ export default function BalanceCard() {
           <span className="text-[12px] text-t-2">
             {picked === null
               ? <span className="text-t-3">Pas de donnée à cette date (suivi du {frDate(all[0].date)} au {frDate(last.date)})</span>
-              : <>le {frDate(pick)} au soir : <span className="mono-value text-t-1">{f0(picked)} {cur}</span>{liveRate > 0 && <span className="text-t-4"> · ≈ <span className="mono-value">{f$(picked / liveRate)} €</span> au taux du jour</span>}</>}
+              : (
+                <>
+                  le {frDate(pick)} au soir : <span className="mono-value text-t-1">{f0(picked)} {cur}</span>
+                  {pickedEur?.then && <span className="text-t-3" title={pickedEur.then.title}> · ≈ <span className="mono-value">{f$(pickedEur.then.eur)} €</span> ce jour-là</span>}
+                  {pickedEur?.now && <span className="text-t-3" title={pickedEur.now.title}> · ≈ <span className="mono-value">{f$(pickedEur.now.eur)} €</span> aujourd’hui</span>}
+                </>
+              )}
           </span>
         )}
       </div>
